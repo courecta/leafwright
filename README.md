@@ -78,6 +78,7 @@ olsyncd stop                                # stop a background daemon (SIGTERM,
 olsyncd status                              # daemon PID + per-file sync state + recent log
 olsyncd log [--lines=N]                     # tail the daemon log
 olsyncd doctor                              # connectivity + auth + protocol sanity checks
+olsyncd tui                                 # tmux workspace: file tree + editor + agent
 ```
 
 All commands take an optional directory argument (default `.`).
@@ -95,6 +96,27 @@ Runs the daemon in the foreground (Ctrl-C stops it gracefully). With `--daemoniz
 ### `doctor`
 
 Checks config, stored auth, socket connectivity, and `joinDoc` against the first document in the project. Useful for diagnosing login/connectivity problems before starting the daemon.
+
+## TUI (`olsyncd tui`)
+
+`olsyncd tui` opens a **tmux workspace** that mirrors Overleaf's layout: a live file tree with sync state on the left, your **system editor** in the center, and an **agentic coder** (opencode, Claude Code, Codex, …) on the right.
+
+```
+┌──────────────────┬──────────────────────────┬──────────────┐
+│ ✓ main.tex       │   $EDITOR (vi/nano/…)    │  opencode    │
+│ ↻ refs.bib       │   opens the selected     │  (or a thin  │
+│ ▸ figures/       │   file; saves sync to    │   bar if no  │
+│ · pic.png        │   Overleaf automatically │   agent)     │
+└──────────────────┴──────────────────────────┴──────────────┘
+```
+
+- Requires **tmux**; if you have no agentic coder installed, the right pane collapses to a 4-column bar.
+- **Enter** on a file opens it in the center editor pane (the daemon syncs your saves).
+- **j/k** (or arrows) navigate, **l/h** (or arrows) expand/collapse folders.
+- **q** detaches (the session — daemon, editor, agent — keeps running); **Q** kills the session. Re-run `olsyncd tui` to re-attach.
+- **Ctrl-C** detaches, like `q`.
+
+If a daemon isn't running, `tui` starts one first. The agent command is auto-detected; set `OL_TUI_AGENT` to a specific binary, or `0` to disable the agent pane.
 
 ## Configuration
 
@@ -131,6 +153,8 @@ Your **session cookie** (and CSRF token) live in `~/.config/olsyncd/cookie.json`
 | `OL_CSRF` | auto-discovered | Override CSRF token discovery |
 | `OL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `OL_PROBE_INTERVAL_MS` | `1800000` | Liveness probe interval (0 disables the probe) |
+| `OL_TUI_AGENT` | auto-detected | Agentic-coder binary for the TUI's right pane; `0` disables it |
+| `OL_TUI_REFRESH_MS` | `1000` | TUI tree/status/log refresh interval |
 
 ## Architecture
 

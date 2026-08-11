@@ -10,6 +10,7 @@ import { loadStored } from "../connection/cookieStore.js";
 import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection/socket.js";
 import { captureCookie } from "../connection/browserLogin.js";
 import { discoverAndSaveCsrf, listProjects } from "../connection/http.js";
+import { cmdTui } from "../tui/index.js";
 
 interface CliArgs {
   command: string;
@@ -257,6 +258,9 @@ async function main(): Promise<void> {
     case "doctor":
       await cmdDoctor(dir);
       break;
+    case "tui":
+      await cmdTui(dir, flags["render"] === true);
+      break;
     case "":
     case "help":
     case "--help":
@@ -270,6 +274,7 @@ Usage:
   olsyncd status                   Show daemon + per-file sync state
   olsyncd log [--lines=N]          Tail the daemon log
   olsyncd doctor                   Run connectivity + auth checks
+  olsyncd tui                      Open a tmux workspace: file tree + editor + agent
 `);
       break;
     default:

@@ -177,6 +177,59 @@ What you should expect during concurrent editing:
 
 The strongest guarantees are verified by the test suite (§9): the convergence test asserts that **every** local and remote marker survives (content completeness), and the fuzzer asserts **zero** server-side op rejections or forced disconnects under randomized concurrent editing.
 
+## 6.5 The terminal UI (`olsyncd tui`)
+
+`olsyncd tui [dir]` opens a full-screen tmux workspace in the spirit of Overleaf's three-column layout: your project tree on the left, your editor in the center, and an agentic coder on the right.
+
+### Prerequisites
+
+- **tmux** (any recent version). The TUI builds its layout with tmux panes, so it requires tmux; if it's missing the command fails with a clear message.
+- Optional: an agentic coder on your PATH — `opencode`, `claude-code`, `claude`, `codex`, or `cody` are auto-detected in that order. If none are found, the right pane collapses to a thin 4-column bar so the layout stays balanced.
+
+### Layout & keys
+
+```
+┌──────────────────┬──────────────────────────┬──────────────┐
+│ ✓ main.tex       │   $EDITOR (vi/nano/…)    │  opencode    │
+│ ↻ refs.bib       │   opens the selected     │  (agent TUI) │
+│ ▸ figures/       │   file; saves sync to    │              │
+│ · pic.png        │   Overleaf automatically │              │
+└──────────────────┴──────────────────────────┴──────────────┘
+```
+
+| Key | Action |
+|---|---|
+| `j` / `k` or ↑/↓ | Move up/down the tree |
+| `Enter` / `o` | Open the selected file in the editor pane; toggle folders |
+| `l` / `→` | Expand a folder |
+| `h` / `←` | Collapse a folder |
+| `q` or `Ctrl-C` | Detach — session keeps running (daemon, editor, agent) |
+| `Q` | Kill the whole session |
+
+The left pane shows each document with a sync-state icon: **✓** synchronized, **↻** awaiting acknowledgement, **✗** conflicted (a `.remote` sidecar exists). The bottom of the pane is a live tail of `daemon.log`, so you watch pushes and pulls happen in real time.
+
+### How the editor pane works
+
+Selecting a file and pressing Enter respawns the editor pane with `$EDITOR <file>` (falling back to `VISUAL`, then `vi`). Because the pane runs a real terminal editor, everything your editor supports (undo, search, plugins) just works — and when you save, the daemon syncs the file to Overleaf and the tree icon flips back to ✓. Editing is delegated to your editor, not reimplemented.
+
+### Agent pane
+
+If an agentic coder is installed, the right pane runs it with the watch directory as its working directory, so you can ask it to edit files, and its changes flow through the same filesystem → daemon → Overleaf pipeline. `OL_TUI_AGENT` overrides detection (set to a binary name, or `0` to disable the pane).
+
+### Session lifecycle
+
+- The tmux session is named `olsyncd-<sha1(dir)[:8]>` and **persists across detaches**.
+- `q` / `Ctrl-C` detaches your client; the daemon, editor, and agent keep running. Re-run `olsyncd tui` to re-attach.
+- `Q` kills the session (editor + agent panes). The background daemon itself is unaffected; stop it with `olsyncd stop`.
+- If no daemon is running when you launch `tui`, one is started automatically.
+
+### Troubleshooting
+
+- **"no config at …"** — run `olsyncd init` for the directory first.
+- **"Command failed: tmux …"** — tmux isn't installed, or the session name collided. Check with `tmux ls`.
+- **No right pane content** — no agent detected; either install one or set `OL_TUI_AGENT`. The pane becomes a thin bar.
+- **Editor doesn't open the file** — `$EDITOR`/`$VISUAL` unset and `vi` unavailable. Set `EDITOR` to an installed editor.
+
 ## 7. Operation & troubleshooting
 
 ### 7.1 Where to look when something seems wrong
