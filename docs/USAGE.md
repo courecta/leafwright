@@ -1,0 +1,243 @@
+# olsyncd — In-Depth Usage Guide
+
+This guide covers everything you need to actually use `olsyncd` day-to-day: installation, login, the sync model, per-file behavior, troubleshooting, and the internals you'll want to know when things go wrong.
+
+## 1. Installation
+
+### Requirements
+
+- **Node.js ≥ 20** (tested on Node 22/24; requires `fetch`, `FormData`, `Blob`, and `ws` — all present by default).
+- **A Chromium-based browser** (Chrome, Edge, or a Chromium build) reachable from the shell. Used **once** at `init` to capture your Overleaf session cookie. If Chrome is installed in a non-default location, point `OL_BROWSER` at the binary.
+
+### Install from source
+
+```bash
+git clone <repo> olsyncd
+cd olsyncd
+npm install
+npm run build
+npm link            # puts `olsyncd` on your PATH (optional; or use `node dist/cli/index.js`)
+```
+
+Verify the install:
+
+```bash
+olsyncd doctor --help     # not a real flag; instead:
+node dist/cli/index.js    # prints the help text
+```
+
+## 2. Your first sync
+
+### 2.1 Initialize a directory
+
+```bash
+mkdir ~/cv && cd ~/cv
+olsyncd init .
+```
+
+What happens:
+
+1. If you have no stored session for `www.overleaf.com`, a **Chrome window opens** at the Overleaf login page. Log in (or continue an existing session). The window closes itself automatically once you reach the project dashboard.
+2. `olsyncd` lists your projects and prompts you to pick one (or paste an ID).
+3. It writes `.olsync/config.json` in `~/cv`.
+
+If you already know the project ID, skip the picker:
+
+```bash
+olsyncd init . <project_id>
+```
+
+The session cookie is stored once, globally, at `~/.config/olsyncd/cookie.json`. Future `init` runs against the same host will **not** re-open the browser.
+
+### 2.2 Start the daemon
+
+```bash
+# foreground (good for first runs / watching logs live)
+olsyncd start .
+
+# background (normal usage)
+olsyncd start . --daemonize
+```
+
+On start the daemon:
+
+1. Reconnects to Overleaf and joins the project room.
+2. Reads the project's file tree and **reconciles** every local file against the server (§4).
+3. Starts watching the directory.
+
+### 2.3 Verify it works
+
+```bash
+olsyncd status .
+```
+
+You'll see the daemon PID and, per file, its sync state (`synchronized`, `awaitingAck`, …) and server version. Edit a `.tex` file; within ~1 second it appears on Overleaf. Have a collaborator type in the browser; within a second it lands in your file.
+
+### 2.4 Stop the daemon
+
+```bash
+olsyncd stop .
+```
+
+`stop` sends SIGTERM and waits for a graceful shutdown (up to 5 s), then SIGKILL if needed. Running `start` again reuses the same directory/config.
+
+## 3. The sync model
+
+`olsyncd` is a **push daemon**, not a sync tool like `rsync` or a plugin:
+
+- It watches a **directory** (not a specific editor).
+- On every save it diffs your file against its last-known server state (the **shadow**) and sends only the **change** as an OT op.
+- It receives a live stream of ops from other collaborators in the room and applies them to your local files.
+- It never does full-file overwrites during normal operation — only small OT ops. This is what keeps concurrent edits from clobbering each other (see [Concurrency & correctness](#6-concurrency--correctness)).
+
+Because it speaks Overleaf's real-time protocol directly, it behaves exactly like another browser tab in the same project — including showing up in the collaborator list.
+
+### 3.1 What syncs
+
+| Kind | Examples | How |
+|---|---|---|
+| Text documents | `.tex`, `.bib` (anything matching `watch_paths`) | OT ops, character-precise |
+| Binary assets | `.png`, `.jpg`, `.pdf`, `.svg`, `.cls`, … | Whole-file upload/download on change |
+| Local-only new file | a `.tex` you create | Created in Overleaf at the project root |
+| Remote new file | a collaborator adds one | Downloaded/written to your local dir |
+| Deletes | file removed locally | Removed from Overleaf (after a 1.5 s grace to avoid truncate-rewrite false positives) |
+| Renames/moves (remote) | collaborator renames | Mirrored to the local filesystem |
+
+### 3.2 Latency & debounce
+
+Saves are debounced by `debounce_ms` (default 400 ms) so rapid saves coalesce into one network op. After the op is acknowledged by the server you're back in sync. End-to-end latency is typically < 1 s.
+
+## 4. Startup reconciliation (§10.3)
+
+When the daemon starts (or reconnects), it cannot assume your local files match the server. For each text document it compares local vs. server and applies one of these outcomes:
+
+| Local | Server | Result |
+|---|---|---|
+| identical | identical | in sync, no action |
+| missing | has content | server content written to disk |
+| has content | identical | nothing to do (already synced) |
+| diverged + git repo | — | **3-way merge** using `git HEAD` as the common ancestor; disjoint edits both survive, overlapping edits become a `.remote` conflict sidecar |
+| diverged, no git | — | server copy saved as `<file>.remote`, local file untouched |
+
+**Guarantee:** local-only changes are never silently overwritten. If the daemon cannot prove the merge is safe, it preserves your file and surfaces the server copy as a `.remote` sidecar, then logs a `CONFLICT` line.
+
+> Tip: keep your watch directory inside a git repo to get automatic 3-way merges on conflicts instead of sidecar files.
+
+## 5. Configuration reference
+
+### 5.1 `.olsync/config.json`
+
+```json
+{
+  "server": "https://www.overleaf.com",
+  "project_id": "abc123...",
+  "watch_paths": ["**/*.tex", "**/*.bib"],
+  "debounce_ms": 400,
+  "cookie_path": ""
+}
+```
+
+- **`watch_paths`** controls which files are treated as **OT text documents**. Any file *not* matching these globs is treated as a binary asset and synced whole-file — so an image is uploaded even if `watch_paths` only lists `.tex`.
+- Binary extensions are fixed: `.png .jpg .jpeg .gif .svg .pdf .eps .bmp .tiff .ico .woff .woff2` (see `src/binary_sync/assets.ts`). Other non-text extensions (e.g. `.csv`) are **not** watched unless added to `watch_paths`.
+- **`cookie_path`** is reserved; cookies are stored globally per-host (see below).
+
+### 5.2 Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OL_BASE_URL` | `https://www.overleaf.com` | Override for self-hosted CE. `init` and `start` both respect it. |
+| `OL_BROWSER` | auto-detected | Path to the Chrome/Chromium binary used for the login window. |
+| `OL_CHROME_PROFILE` | `~/.config/olsyncd/chrome-profile` | Chrome user-data dir. If login is flaky, point this at a fresh path. |
+| `OL_INSECURE` | unset | `1` disables certificate checks (self-signed CE). |
+| `OL_CSRF` | auto-discovered | Override the CSRF token. |
+| `OL_LOG_LEVEL` | `info` | `debug` enables per-op logging (very chatty but invaluable for diagnosing sync issues). |
+| `OL_PROBE_INTERVAL_MS` | `1800000` | Liveness probe interval. Set `0` to disable the probe. |
+
+### 5.3 Stored session
+
+- Global (shared across projects): `~/.config/olsyncd/cookie.json` (or `$XDG_CONFIG_HOME/olsyncd/`), mode `0600`.
+- Per-project runtime state lives **inside** the watch directory: `.olsync/daemon.pid`, `.olsync/daemon.log`, `.olsync/status.json`.
+
+If your session expires, `doctor` reports an auth failure; re-run `init` to refresh the cookie. The daemon also auto-detects 401/403 responses and attempts re-login via the browser path when possible.
+
+## 6. Concurrency & correctness
+
+Two writers editing the same document at the same time is the normal case — you and a collaborator. `olsyncd` handles it with a proper OT state machine:
+
+- Every document has a **shadow**: what the daemon believes the server content and version are.
+- Local edits are diffed against the shadow and sent as OT ops (`applyOtUpdate`).
+- Remote ops are OT-transformed against any in-flight local op before being applied, and the result is written to disk.
+- The transform matches the server's tiebreak for same-position inserts exactly (verified live). This is the difference between a working sync and silent corruption: **if the daemon guessed the ordering wrong, the server rejects the op and the connection drops.**
+
+What you should expect during concurrent editing:
+
+- **Both edits land.** The daemon never drops a collaborator's edit to "win" the race; it merges and, when needed, resyncs to the authoritative server state.
+- **Order may differ from what either side typed.** Same-position concurrent inserts resolve in server order. This is normal OT behavior; nothing is lost.
+- **Version gaps trigger a resync**, not a blind overwrite. The daemon re-fetches the document, reconciles the local file (3-way merge if possible), and continues.
+
+The strongest guarantees are verified by the test suite (§9): the convergence test asserts that **every** local and remote marker survives (content completeness), and the fuzzer asserts **zero** server-side op rejections or forced disconnects under randomized concurrent editing.
+
+## 7. Operation & troubleshooting
+
+### 7.1 Where to look when something seems wrong
+
+1. `olsyncd status .` — is the daemon running? Are files `synchronized`? How stale is the status snapshot?
+2. `olsyncd log . --lines=50` — the daemon log tail.
+3. Set `OL_LOG_LEVEL=debug` and restart the daemon for per-op detail:
+   ```bash
+   OL_LOG_LEVEL=debug olsyncd start .
+   ```
+4. `olsyncd doctor .` — independent checks of config, auth, socket, and joinDoc.
+
+### 7.2 Common symptoms → causes
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `init` browser never closes / times out | Chrome already running on the host (WSL), profile locked | Close host Chrome, or set `OL_CHROME_PROFILE` to a new path |
+| `Auth: FAIL` in `doctor` | Session expired | Re-run `init` |
+| `No daemon running (stale PID)` in status | Previous daemon was killed ungracefully | Just `start` again; stale PID files are cleaned automatically |
+| Files not appearing on Overleaf | Watch glob doesn't include the extension | Add it to `watch_paths`, or it may be a binary extension (fixed list) |
+| `.remote` sidecar appears on start | Startup conflict: local and server diverged with no safe merge | Review both, delete the sidecar, re-run |
+| `CONFLICT` in the log during normal operation | A genuine overlapping concurrent edit | Resolve manually; the `.remote` file holds the server version |
+| Sync stops silently after hours | Socket went half-open (zombie) | The liveness probe handles this automatically; verify with `OL_PROBE_INTERVAL_MS` a short interval if you want to watch it |
+
+### 7.3 Logging levels
+
+- `debug` — every op, every transform, every watcher event. Use when diagnosing a specific file.
+- `info` — lifecycle events: connect, sync per file, remote edits, resyncs.
+- `warn` — hash mismatches, conflicts, failed retries, zombie detection.
+- `error` — op failures, resync failures, fatal connection exhaustion.
+
+## 8. Working with self-hosted Overleaf (CE)
+
+The connection layer is `OL_BASE_URL`-driven, so pointing at a Community Edition instance is mostly configuration:
+
+```bash
+export OL_BASE_URL=http://localhost:8080
+olsyncd init ./my-dir        # browser opens at your local CE login
+olsyncd start ./my-dir
+```
+
+A Docker Compose file for a throwaway CE instance is included at `tests/integration/ce/docker-compose.yml` (needs Docker; first boot takes a few minutes). Note: CE protocol drift from the hosted service is not yet verified — see `DOC.md` §18.3.
+
+## 9. Tests
+
+```bash
+npm test                  # unit tests — no network
+npm run test:convergence  # live, needs a stored session + a real project named "CV"
+npm run test:fuzz [n] [seed]   # live fuzzing, n iterations (default 40)
+```
+
+- **Unit tests** cover the OT transform, state machine, reconciliation, diff→op mapping, and socket framing. They run offline.
+- **Convergence** creates a throwaway document, then interleaves local-file edits with fake-collaborator (server-side) edits and asserts **all** markers survive on both ends.
+- **Fuzz** does the same with randomized operations (append/insert/delete/replace) and also fails if the daemon's ops are ever rejected by the server.
+
+The tests use the credentials already stored by `init` (they hit the account whose cookie is in `~/.config/olsyncd/`). They never touch your real files — everything runs in temporary directories and throwaway docs that are deleted afterwards.
+
+## 10. Uninstalling
+
+```bash
+olsyncd stop .
+rm -rf ~/.config/olsyncd        # session + chrome profile
+rm -rf <watch-dir>/.olsync       # per-project runtime state
+```

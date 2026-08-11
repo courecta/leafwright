@@ -141,3 +141,13 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# Reference clones (read-only protocol reference, not forks)
+.ref/
+
+# olsyncd runtime
+.olsync/
+config.json
+cookie.json
+*.log
+olsyncd.log

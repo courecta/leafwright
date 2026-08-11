@@ -1,1 +1,221 @@
-# wireleaf
+# olsyncd — Headless Real-Time Sync Daemon for Overleaf
+
+A background process that watches a local directory of `.tex`/`.bib`/asset files and mirrors every save to the corresponding Overleaf project **within ~1 second, with no manual push/pull**. It speaks Overleaf's own real-time protocol (Socket.IO 0.9 + Operational Transformation) directly — no Git bridge, no browser extension. It also pulls remote edits (from collaborators in the web editor) back down to disk, so the local folder and the Overleaf project stay convergent in both directions.
+
+**Status:** v0.1 — core sync functional and live-tested against overleaf.com. See [Roadmap & Status](#roadmap--status).
+
+## Roadmap & Status
+
+| Milestone | Status | Notes |
+|---|---|---|
+| Phase 0 — protocol spike | ✅ done | Handshake, auth, joinDoc |
+| Phase 1 — one-way push | ✅ done | Local save → Overleaf |
+| Phase 2 — bidirectional sync | ✅ done | OT state machine, remote→local pull |
+| Phase 3 — robustness | ✅ done | Reconnect/backoff, reconciliation, binary sync, CLI |
+| Phase 4 — community-facing | 🔶 partial | Project-structure sync + docs done; packaging + CE verification pending |
+| Phase 5 — hardening rewrite (Rust/Go) | ⏸ deferred | Optional; only after the Node core is battle-tested |
+
+## Known limitations
+
+- **Local rename** of a file is treated as delete+create (the new remote file starts empty); remote→local rename is clean.
+- **One daemon instance per project** (multi-project orchestration is a thin future wrapper).
+- **Track-changes** (`meta.tc`) not implemented; Overleaf's server rejects `meta` on `applyOtUpdate`.
+- Tested against **overleaf.com**; Community Edition protocol drift (§18.3 of `DOC.md`) not yet verified (harness provided, needs Docker).
+
+## Robustness & verification
+
+- **Concurrency correctness:** the daemon never silently drops an edit. Its OT transform matches the server's same-position tiebreak exactly (verified against overleaf.com: the *incoming* op keeps the position, `transform(incoming, existing, 'left')`), so the optimistic shadow never diverges and the server never rejects our ops. When a version gap is detected it **resyncs** to the authoritative state instead of dropping. Verified by `npm run test:convergence` (asserts **all** local+remote markers survive — content completeness, not just equality) and `npm run test:fuzz` (randomized interleaved local + collaborator edits; asserts convergence AND zero server-side op rejections / forced disconnects).
+- **Long-idle zombie mitigation:** a periodic liveness probe (`OL_PROBE_INTERVAL_MS`, default 30 min) re-joins every doc — refreshing the room subscription and verifying the socket is responsive. If a probe `joinDoc` times out, the daemon forces a reconnect.
+
+## Goals
+
+- **Automatic:** file save → visible on the Overleaf web editor with no invoked command, in low-single-digit seconds
+- **Bidirectional:** remote edits flow back down to local files
+- **Editor-agnostic:** watches the filesystem, not a specific editor's API
+- **Free-tier compatible:** no dependency on Overleaf's paid Git Sync feature
+- **Self-hosted compatible:** works against Overleaf Community Edition / Server Pro as well as overleaf.com
+
+## Requirements
+
+- **Node.js ≥ 20**
+- **A Chromium-based browser** (used once, at `init`, to sign in and capture your session cookie)
+- An Overleaf account with a project you want to sync
+
+## Quick Start
+
+```bash
+npm install
+npm run build
+
+# 1. Link the CLI (so `olsyncd` is on your PATH), or use `node dist/cli/index.js`:
+npm link
+
+# 2. Initialize a directory for syncing. This signs you in via a browser window
+#    (once) and writes .olsync/config.json:
+olsyncd init ./my-cv
+
+# 3. Start the daemon in the background:
+olsyncd start --daemonize
+```
+
+Edit any `.tex`/`.bib` file in `./my-cv` — the change reaches your Overleaf project within a second. Edits made by collaborators in the browser land back in your local files.
+
+Check it's working:
+
+```bash
+olsyncd status    # per-file sync state + recent log
+olsyncd log       # tail the daemon log
+```
+
+Stop it with `olsyncd stop`. Full command reference in [CLI](#cli); a deeper walkthrough is in [docs/USAGE.md](docs/USAGE.md).
+
+## CLI
+
+```
+olsyncd init [<local-dir>] [<project-id>]   # write .olsync/config.json (browser login on first run)
+olsyncd start [--daemonize]                 # run in foreground, or as a background daemon
+olsyncd stop                                # stop a background daemon (SIGTERM, graceful)
+olsyncd status                              # daemon PID + per-file sync state + recent log
+olsyncd log [--lines=N]                     # tail the daemon log
+olsyncd doctor                              # connectivity + auth + protocol sanity checks
+```
+
+All commands take an optional directory argument (default `.`).
+
+### `init`
+
+1. Ensures a valid session. If no session is stored, a Chrome window opens at your Overleaf login; once you reach the dashboard the cookie is captured automatically.
+2. Resolves the project: an explicit `<project-id>` argument, or an interactive picker listing your projects.
+3. Writes `.olsync/config.json`.
+
+### `start`
+
+Runs the daemon in the foreground (Ctrl-C stops it gracefully). With `--daemonize`, it forks a detached background process and records its PID in `.olsync/daemon.pid`, logging to `.olsync/daemon.log`. `daemonize` waits until the daemon reports it is running.
+
+### `doctor`
+
+Checks config, stored auth, socket connectivity, and `joinDoc` against the first document in the project. Useful for diagnosing login/connectivity problems before starting the daemon.
+
+## Configuration
+
+Per-project settings live in `.olsync/config.json` inside your watch directory (written by `init`):
+
+```json
+{
+  "server": "https://www.overleaf.com",
+  "project_id": "<project id>",
+  "watch_paths": ["**/*.tex", "**/*.bib"],
+  "debounce_ms": 400,
+  "cookie_path": ""
+}
+```
+
+| Field | Purpose |
+|---|---|
+| `server` | Base URL of the Overleaf instance |
+| `project_id` | The project to mirror |
+| `watch_paths` | Globs of file extensions to sync as text documents (OT). Binary assets (images, `.pdf`, `.cls`, …) are always uploaded by name. |
+| `debounce_ms` | Coalescing window for rapid consecutive saves |
+| `cookie_path` | Reserved; session cookies are stored globally (below), not per project |
+
+Your **session cookie** (and CSRF token) live in `~/.config/olsyncd/cookie.json` (or `$XDG_CONFIG_HOME/olsyncd/`), shared across projects for the same host. `olsyncd init` will not ask you to log in again for that host.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OL_BASE_URL` | `https://www.overleaf.com` | Override for self-hosted CE |
+| `OL_BROWSER` | auto-detected | Path to the Chromium binary used for login |
+| `OL_CHROME_PROFILE` | `~/.config/olsyncd/chrome-profile` | Chrome user-data dir for the login window |
+| `OL_INSECURE` | — | Set to `1` to ignore certificate errors (self-signed CE) |
+| `OL_CSRF` | auto-discovered | Override CSRF token discovery |
+| `OL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `OL_PROBE_INTERVAL_MS` | `1800000` | Liveness probe interval (0 disables the probe) |
+
+## Architecture
+
+```
+src/
+├── connection/        # Socket.IO 0.9 client, auth, browser login, reconnect
+├── sync_engine/       # OT state machine, shadow store, per-doc engine, mutex
+├── daemon/            # orchestrator (project_sync), process manager, facade
+├── diff/              # diff-match-patch <-> OT op mapping
+├── ot/                # OT transform, applyOp, compose
+├── watcher/           # file watching, debounce, loop-avoidance
+├── reconciliation/    # startup/reconnect 3-way merge logic (git-aware)
+├── binary_sync/       # non-OT file upload/download
+├── dev/               # test collaborators and structure discovery tools
+└── cli/               # init, start, stop, status, log, doctor
+```
+
+### Startup reconciliation (§10.3 of `DOC.md`)
+
+On start and after reconnect, the daemon compares each local file against the server:
+
+- **Identical** → synced
+- **Local only** → server content written locally
+- **Divergent + git repo** → deterministic 3-way merge (git HEAD as the common ancestor); if edits are disjoint both survive, if overlapping a `.remote` sidecar is written and a conflict is surfaced
+- **Divergent + no git** → server content saved to `<file>.remote`, local preserved
+
+Never silently overwrites local-only changes (G6).
+
+## Development tooling
+
+Drive the daemon without a browser:
+
+```bash
+# simulate a collaborator edit in the browser
+npx tsx src/dev/fake-collaborator.ts <project_id> <doc_id> append "some text"
+npx tsx src/dev/fake-collaborator.ts <project_id> <doc_id> replace "old" "new"
+npx tsx src/dev/fake-collaborator.ts <project_id> <doc_id> insertat <offset> "text"
+npx tsx src/dev/fake-collaborator.ts <project_id> <doc_id> set "full new content"
+```
+
+Other development helpers:
+
+```bash
+npm run dev:setup <project_id> [output_dir]      # pull project doc contents into a local test dir
+npm run dev:cleanup <project_id>                 # remove leftover olsyncd-test-* docs from the project
+```
+
+### Tests
+
+```bash
+npm test                  # unit tests (OT transform, state machine, reconciliation, socket frames)
+npm run test:convergence  # live: interleaved local+collaborator edits, asserts full content survives
+npm run test:fuzz         # live: randomized local+collaborator edits, asserts convergence + no rejections
+```
+
+`test:convergence` and `test:fuzz` hit a real Overleaf project (the account whose cookie is stored); they create and delete throwaway documents.
+
+## Protocol
+
+This project speaks Overleaf's **Socket.IO 0.9** wire protocol directly (handshake via `fetch`, WebSocket upgrade via `ws@8`), because Overleaf's bundled `socket.io-client` fork drops the `Cookie` header on both transports and cannot authenticate from server-side code. See `docs/PROTOCOL.md` for the verified wire reference and `DOC.md` §6 for the full protocol design.
+
+The connection/auth/OT-op logic is ported from [`overleaf-mcp`](https://github.com/netique/overleaf-mcp) (AGPL-3.0), which implements this protocol successfully against `overleaf.com`. The novel contribution of this project is the **filesystem-watching daemon and convergence engine** — nothing existing watches a real local directory and auto-syncs on save.
+
+## Prior Art & Differentiation
+
+The connection/auth/OT-op layer is the "already-solved" protocol surface — every Overleaf client must speak it. We built ours from (and credit):
+
+- **`overleaf/overleaf`** (AGPL) — the server source of truth (`WebsocketController.js`, `ShareJsUpdateManager.js`, `DiffCodec.js`)
+- **`overleaf-mcp`** (AGPL) — the connection handshake / OT client we ported from
+- **`overleaf-workshop`** (AGPL) — tree events, REST endpoints, long-running-client behavior
+- **`claudeleaf`** (MIT) — reconnect/robustness patterns studied (not ported)
+
+What is **novel** here is the **push-model, filesystem-driven bidirectional sync daemon**:
+
+| | claudeleaf / overleaf-mcp / overleaf-workshop | olsyncd |
+|---|---|---|
+| Model | **Pull** — explicit tool calls (`edit_file`, `cat`, …) | **Push** — ambient file watching |
+| Trigger | Agent/human invokes a call | Save a `.tex` in any editor/script |
+| Local dir | None — operate purely on Overleaf | Yes — watches a real directory |
+| Remote→local | **No** — never write to disk | **Yes** — collaborator edits pull down |
+| Shadow/convergence | Per-op only | Full 3-state OT state machine + shadow store |
+| Startup/reconnect | No reconciliation | Git 3-way merge or `.remote` sidecar |
+
+None of the existing clients watch a local directory and auto-sync both ways. That is the gap this project fills.
+
+## License
+
+**AGPL-3.0-or-later** — see [LICENSE](./LICENSE). Derived from AGPL-licensed prior art (`overleaf-mcp`, `overleaf-workshop`, `overleaf/overleaf`).

@@ -1,0 +1,284 @@
+#!/usr/bin/env node
+
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { createInterface } from "node:readline";
+import { getServerUrl, loadProjectConfig, CONFIG_DIR, CONFIG_FILE } from "../config.js";
+import { logger } from "../logger.js";
+import { startDaemon, daemonize, stop as stopDaemon, status as daemonStatus, tailLog, type DaemonConfig } from "../daemon/index.js";
+import { loadStored } from "../connection/cookieStore.js";
+import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection/socket.js";
+import { captureCookie } from "../connection/browserLogin.js";
+import { discoverAndSaveCsrf, listProjects } from "../connection/http.js";
+
+interface CliArgs {
+  command: string;
+  args: string[];
+  flags: Record<string, string | boolean>;
+}
+
+let currentDaemon: Awaited<ReturnType<typeof startDaemon>> | null = null;
+
+function parseArgs(argv: string[]): CliArgs {
+  const args: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  let command = "";
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!command) {
+      command = arg;
+    } else if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq > 0) {
+        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      } else {
+        flags[arg.slice(2)] = true;
+      }
+    } else {
+      args.push(arg);
+    }
+  }
+
+  return { command, args, flags };
+}
+
+function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    rl.question(question, (ans) => {
+      rl.close();
+      resolve(ans.trim());
+    });
+  });
+}
+
+async function cmdInit(localDir: string, explicitProjectId?: string): Promise<void> {
+  const dir = resolve(localDir);
+  const configPath = join(dir, CONFIG_DIR, CONFIG_FILE);
+
+  if (existsSync(configPath)) {
+    logger.error(`Config already exists at ${configPath}. Use 'olsyncd start' to begin syncing.`);
+    process.exit(1);
+  }
+
+  const server = getServerUrl();
+  console.log(`olsyncd init: ${dir}`);
+  console.log(`  Server: ${server}`);
+
+  // 1) Ensure a valid session (browser login if none stored).
+  let identity = await loadStored(server);
+  if (!identity) {
+    console.log("  No stored session — opening your browser to sign in...");
+    const cookie = await captureCookie(server);
+    identity = await discoverAndSaveCsrf(server, cookie);
+    console.log("  Session captured.");
+  } else if (!identity.csrf || identity.csrf === "placeholder") {
+    identity = await discoverAndSaveCsrf(server, identity.cookie);
+  }
+
+  // 2) Resolve the project id: explicit arg, or interactive picker.
+  let projectId = explicitProjectId;
+  if (!projectId) {
+    const projects = await listProjects(server, identity);
+    if (projects.length === 0) {
+      console.log("  No projects found for this account.");
+      projectId = (await ask("  Paste a project id (or Enter to abort): ")) || "";
+      if (!projectId) process.exit(0);
+    } else {
+      console.log("  Projects:");
+      projects.forEach((p, i) => console.log(`    [${i + 1}] ${p.name}  (${p.id})`));
+      const sel = await ask(`  Select project [1-${projects.length}] or paste an id: `);
+      const n = Number(sel);
+      if (Number.isInteger(n) && n >= 1 && n <= projects.length) {
+        projectId = projects[n - 1].id;
+      } else if (sel) {
+        projectId = sel;
+      } else {
+        process.exit(0);
+      }
+    }
+  }
+
+  mkdirSync(join(dir, CONFIG_DIR), { recursive: true });
+  const config = {
+    server,
+    project_id: projectId,
+    watch_paths: ["**/*.tex", "**/*.bib"],
+    debounce_ms: 400,
+    cookie_path: "",
+  };
+  writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
+  console.log(`  Wrote ${configPath}`);
+  console.log("  Done. Run 'olsyncd start --daemonize' to begin syncing.");
+}
+
+async function cmdStart(localDir: string, daemonizeFlag: boolean): Promise<void> {
+  const dir = resolve(localDir);
+  const config = loadProjectConfig(dir);
+
+  if (!config.project_id) {
+    logger.error("project_id not set in .olsync/config.json. Run 'olsyncd init' first.");
+    process.exit(1);
+  }
+
+  const daemonConfig: DaemonConfig = {
+    server: config.server || getServerUrl(),
+    project_id: config.project_id,
+    watch_dir: dir,
+    watch_globs: config.watch_paths || ["**/*.tex", "**/*.bib"],
+    debounce_ms: config.debounce_ms || 400,
+  };
+
+  if (daemonizeFlag) {
+    const res = await daemonize(dir);
+    if (res.ok) {
+      logger.info(`Daemon running in background (PID ${res.pid}).`);
+      logger.info(`Log: ${resolve(dir, CONFIG_DIR, "daemon.log")}`);
+    } else {
+      logger.error(`Daemon failed to become ready (PID ${res.pid}). Check the log.`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  currentDaemon = await startDaemon(daemonConfig);
+
+  const shutdown = async () => {
+    logger.info("Shutting down...");
+    if (currentDaemon) {
+      await currentDaemon.stop();
+      currentDaemon = null;
+    }
+    process.exit(0);
+  };
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+async function cmdStop(localDir: string): Promise<void> {
+  await stopDaemon(resolve(localDir));
+}
+
+async function cmdStatus(localDir: string): Promise<void> {
+  const dir = resolve(localDir);
+  const st = daemonStatus(dir);
+  console.log(`olsyncd status: ${dir}`);
+  if (st.running) {
+    console.log(`  Daemon: RUNNING (PID ${st.pid})`);
+  } else {
+    console.log(`  Daemon: not running${st.pid ? ` (stale PID ${st.pid})` : ""}`);
+  }
+
+  // Per-file sync state from the daemon's status snapshot.
+  try {
+    const status = JSON.parse(readFileSync(join(dir, CONFIG_DIR, "status.json"), "utf-8")) as {
+      docs: Array<{ name: string; state: string; version: number; localPath?: string }>;
+      updatedAt: number;
+    };
+    console.log("");
+    console.log("  Documents:");
+    for (const d of status.docs) {
+      console.log(`    ${d.name}  [${d.state}]  v${d.version}`);
+    }
+    const age = Date.now() - status.updatedAt;
+    console.log(`    (status snapshot ${Math.round(age / 1000)}s ago)`);
+  } catch {
+    /* no status snapshot yet */
+  }
+
+  console.log("");
+  console.log("  Recent log:");
+  console.log(st.logTail.split("\n").map((l) => "    " + l).join("\n") || "    (empty)");
+}
+
+async function cmdLog(localDir: string, n: number): Promise<void> {
+  const dir = resolve(localDir);
+  console.log(tailLog(dir, n));
+}
+
+async function cmdDoctor(localDir: string): Promise<void> {
+  const dir = resolve(localDir);
+  console.log("olsyncd doctor");
+
+  const config = loadProjectConfig(dir);
+  const server = config.server || getServerUrl();
+  console.log(`  Config: OK (server=${server}, project=${config.project_id})`);
+
+  const identity = await loadStored(server);
+  if (!identity) {
+    console.log(`  Auth: FAIL - no stored session for ${server}. Run 'olsyncd init'.`);
+    process.exit(1);
+  }
+  console.log("  Auth: OK (stored session)");
+
+  try {
+    const socket = await ensureSocketForProject(server, config.project_id, identity);
+    console.log(`  Socket: OK (publicId=${socket.publicId})`);
+    const rootFolder = socket.joinedProject?.rootFolder?.[0];
+    if (rootFolder && rootFolder.docs.length > 0) {
+      const doc = rootFolder.docs[0];
+      const r = await joinDoc(doc._id);
+      console.log(`  joinDoc: OK (${doc.name}, v${r.version})`);
+    } else {
+      console.log("  joinDoc: no docs in project to smoke-test");
+    }
+    disconnectActive();
+    console.log("doctor: all checks passed.");
+  } catch (err) {
+    console.log(`  FAIL: ${(err as Error).message}`);
+    process.exit(1);
+  }
+}
+
+async function main(): Promise<void> {
+  const { command, args, flags } = parseArgs(process.argv.slice(2));
+  const dir = (args[0] as string) || ".";
+  const daemonizeFlag = flags["daemonize"] === true;
+  const logN = typeof flags["lines"] === "string" ? Number(flags["lines"]) || 20 : 20;
+
+  switch (command) {
+    case "init":
+      await cmdInit(dir, args[1]);
+      break;
+    case "start":
+      await cmdStart(dir, daemonizeFlag);
+      break;
+    case "stop":
+      await cmdStop(dir);
+      break;
+    case "status":
+      await cmdStatus(dir);
+      break;
+    case "log":
+      await cmdLog(dir, logN);
+      break;
+    case "doctor":
+      await cmdDoctor(dir);
+      break;
+    case "":
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(`olsyncd - headless real-time sync daemon for Overleaf
+
+Usage:
+  olsyncd init <local-dir>         Initialize a directory for syncing
+  olsyncd start [--daemonize]      Start the sync daemon (foreground or background)
+  olsyncd stop                     Stop a background daemon
+  olsyncd status                   Show daemon + per-file sync state
+  olsyncd log [--lines=N]          Tail the daemon log
+  olsyncd doctor                   Run connectivity + auth checks
+`);
+      break;
+    default:
+      logger.error(`Unknown command: ${command}`);
+      process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  logger.error(`Fatal: ${err.message}`);
+  process.exit(1);
+});
