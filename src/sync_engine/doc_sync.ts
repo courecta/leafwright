@@ -172,6 +172,47 @@ export class DocSyncEngine {
   }
 
   /**
+   * Liveness probe: re-join the doc (refreshing the room subscription) and
+   * verify the socket is actually responsive. Runs under this engine's
+   * mutex so it cannot interleave with handleLocalEdit/handleRemoteOp mutating
+   * the same shadow. A joinDoc timeout means the socket is silently dead
+   * (half-open) — the caller forces a reconnect.
+   */
+  async probe(): Promise<void> {
+    return this.mutex.runExclusive(async () => {
+      const result = await joinDoc(this.docId);
+      const shadow = getShadow(this.docId);
+      if (shadow && result.version > shadow.version) {
+        setShadow({
+          docId: this.docId,
+          path: this.name,
+          text: result.docLines.join("\n"),
+          version: result.version,
+          inFlightOp: null,
+          bufferedOp: null,
+          state: "synchronized",
+        });
+        logger.warn(`  ${this.name} was behind (v${shadow.version} -> v${result.version}); resynced`);
+      }
+    });
+  }
+
+  /**
+   * Push a local edit (already on disk) up to the server. Used by the reconciliation
+   * path after a 3-way merge so the server converges to the merged state too.
+   * Returns the new state (awaitingAck unless the edit was a no-op).
+   */
+  async pushLocalEdit(content: string): Promise<string> {
+    return this.mutex.runExclusive(async () => {
+      const transition = onLocalEdit(this.docId, content);
+      if (transition.opToSend) {
+        await this.submitOps(transition.opToSend);
+      }
+      return transition.newState;
+    });
+  }
+
+  /**
    * Re-fetch the doc from the server and reset the shadow, WITHOUT abandoning
    * a diverged local disk. The disk is the user's ground truth: if it diverges
    * from the last shadow we knew (a pending local edit), we 3-way merge it
@@ -300,7 +341,8 @@ export class DocSyncEngine {
       }
     } catch (err) {
       this.pendingEdit = null;
-      logger.error(`  Sync failed for ${this.name}: ${(err as Error).message}`);
+      logger.error(`  Sync failed for ${this.name}: ${(err as Error).message} - resyncing`);
+      await this.resync();
     }
   }
 }

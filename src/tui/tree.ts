@@ -4,7 +4,7 @@
 // with Overleaf). Each entry is overlaid with its sync state from the daemon's
 // status snapshot, and a `.remote` sidecar next to a text doc marks a conflict.
 
-import { readdirSync, statSync, existsSync } from "node:fs";
+import { readdirSync, existsSync } from "node:fs";
 import { join, basename, extname } from "node:path";
 import { stateIcon, stateColor, type DocStatusEntry } from "./status.js";
 
@@ -40,10 +40,14 @@ function kindOf(name: string): NodeKind {
 }
 
 function statusFor(docs: DocStatusEntry[], rel: string): string | undefined {
+  // Match by exact relative path first (status.json records localPath when present),
+  // falling back to basename equality for docs whose localPath was not recorded.
   for (const d of docs) {
-    if (d.localPath && d.localPath.endsWith(rel)) return d.state;
+    if (d.localPath) {
+      if (d.localPath === rel) return d.state;
+      continue;
+    }
   }
-  // Fall back to matching by name for docs whose localPath was not recorded.
   const name = rel.split("/").pop();
   const match = docs.find((d) => d.name === name);
   return match?.state;
@@ -54,25 +58,22 @@ function hasConflict(watchDir: string, rel: string): boolean {
 }
 
 function build(dir: string, watchDir: string, rel: string, docs: DocStatusEntry[], filters: TreeFilters): TreeNode[] {
-  let entries: string[];
+  let entries: ReturnType<typeof readdirSync> extends (infer T)[] ? T : never;
+  let dirents: Array<{ name: string; isDirectory: () => boolean }>;
   try {
-    entries = readdirSync(dir);
+    dirents = readdirSync(dir, { withFileTypes: true }) as unknown as Array<{ name: string; isDirectory: () => boolean }>;
   } catch {
     return [];
   }
-  entries.sort((a, b) => a.localeCompare(b));
+  dirents.sort((a, b) => a.name.localeCompare(b.name));
 
   const nodes: TreeNode[] = [];
-  for (const name of entries) {
+  for (const dirent of dirents) {
+    const name = dirent.name;
     const childRel = rel ? `${rel}/${name}` : name;
     if (filters.ignore?.(childRel, name)) continue;
 
-    let isDir = false;
-    try {
-      isDir = statSync(join(dir, name)).isDirectory();
-    } catch {
-      continue;
-    }
+    const isDir = dirent.isDirectory();
 
     if (isDir) {
       nodes.push({

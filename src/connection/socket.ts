@@ -15,6 +15,7 @@
 //   5 event { name, args } | 6 ack `:::<id>+<json>` | 7 error
 
 import WebSocket from "ws";
+import { isInsecure } from "../config.js";
 import { OverleafApiError, OverleafAuthError } from "./errors.js";
 import { logger } from "../logger.js";
 import type { StoredCookie } from "./cookieStore.js";
@@ -135,6 +136,7 @@ export class OverleafSocket {
   private async doConnect(timeoutMs: number): Promise<void> {
     const { sid, upgradeCookie } = await this.handshake(timeoutMs);
     const wsUrl = `${this.baseUrl.replace(/^http/, "ws")}/socket.io/1/websocket/${sid}`;
+    if (isInsecure()) process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
     const ws = new WebSocket(wsUrl, {
       headers: { Cookie: upgradeCookie, Origin: new URL(this.baseUrl).origin },
       handshakeTimeout: timeoutMs,
@@ -179,6 +181,7 @@ export class OverleafSocket {
     const base = this.baseUrl;
     const t = Date.now();
     const hsUrl = `${base}/socket.io/1/?projectId=${encodeURIComponent(this.projectId)}&esh=1&ssp=1&t=${t}`;
+    if (isInsecure()) process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
     const hsRes = await fetch(hsUrl, {
       method: "GET",
       redirect: "manual",

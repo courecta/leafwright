@@ -20,6 +20,8 @@ export interface ReconciliationResult {
   path: string;
   status: "in_sync" | "local_only" | "remote_only" | "merged" | "conflict";
   message: string;
+  /** The merged text when status === "merged" (local + server, disjoint); undefined otherwise. */
+  merged?: string;
 }
 
 /**
@@ -139,6 +141,7 @@ export function reconcileFile(
           path: localPath,
           status: "merged",
           message: "3-way merged local and server changes (git HEAD as ancestor)",
+          merged,
         };
       }
     } catch (err) {

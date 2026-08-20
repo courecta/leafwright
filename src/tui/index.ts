@@ -9,6 +9,7 @@
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { loadProjectConfig, CONFIG_DIR, CONFIG_FILE } from "../config.js";
 import { daemonize, status as daemonStatus } from "../daemon/index.js";
 import { runUi } from "./ui.js";
@@ -60,12 +61,23 @@ async function ensureDaemon(watchDir: string): Promise<boolean> {
 function uiCommandFor(watchDir: string): string {
   // This file is dist/tui/index.js (or src/tui/index.ts in dev). The CLI entry
   // lives one level up in cli/: resolve it explicitly rather than guessing.
-  const self = new URL(import.meta.url).pathname;
+  // fileURLToPath handles the leading slash on Windows (file:///C:/...).
+  const self = fileURLToPath(import.meta.url);
   const isTs = /\.ts$/.test(self);
   const cli = isTs
-    ? new URL("../cli/index.ts", import.meta.url).pathname
-    : new URL("../cli/index.js", import.meta.url).pathname;
-  return `node ${cli} tui --render ${shellQuote(watchDir)}`;
+    ? resolve(self, "../cli/index.ts")
+    : resolve(self, "../cli/index.js");
+  // Inline env vars so the pane processes inherit them regardless of when the tmux
+  // server was started (panes inherit the SERVER env, not this client's).
+  const env: string[] = [
+    `OLSYNCD_TUI_REFRESH_MS=${process.env.OL_TUI_REFRESH_MS ?? 1_000}`,
+    `OL_TUI_AGENT=${process.env.OL_TUI_AGENT ?? ""}`,
+  ];
+  const envPrefix = env.map((e) => {
+    const eq = e.indexOf("=");
+    return `${e.slice(0, eq)}=${shellQuote(e.slice(eq + 1))}`;
+  }).join(" ");
+  return `${envPrefix} node ${shellQuote(cli)} tui --render ${shellQuote(watchDir)}`;
 }
 
 function shellQuote(value: string): string {

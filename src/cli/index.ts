@@ -11,6 +11,7 @@ import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection
 import { captureCookie } from "../connection/browserLogin.js";
 import { discoverAndSaveCsrf, listProjects } from "../connection/http.js";
 import { cmdTui } from "../tui/index.js";
+import * as registry from "../registry.js";
 
 interface CliArgs {
   command: string;
@@ -110,8 +111,9 @@ async function cmdInit(localDir: string, explicitProjectId?: string): Promise<vo
     cookie_path: "",
   };
   writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
+  registry.addProject(dir);
   console.log(`  Wrote ${configPath}`);
-  console.log("  Done. Run 'olsyncd start --daemonize' to begin syncing.");
+  console.log("  Done. Run 'olsyncd start' (from anywhere) or 'olsyncd start --daemonize' to begin syncing.");
 }
 
 async function cmdStart(localDir: string, daemonizeFlag: boolean): Promise<void> {
@@ -233,9 +235,21 @@ async function cmdDoctor(localDir: string): Promise<void> {
   }
 }
 
+function resolveTargetDirs(rawDir: string | undefined, flags: CliArgs["flags"]): string[] {
+  const wantAll = flags["all"] === true || rawDir === undefined;
+  if (!wantAll) return [resolve(rawDir!)];
+  const all = registry.listProjects();
+  if (all.length === 0) {
+    logger.error("No projects registered — run 'olsyncd init <dir>' first.");
+    process.exit(1);
+  }
+  return all;
+}
+
 async function main(): Promise<void> {
   const { command, args, flags } = parseArgs(process.argv.slice(2));
-  const dir = (args[0] as string) || ".";
+  const rawDir = args[0] as string | undefined;
+  const dir = rawDir ? resolve(rawDir) : ".";
   const daemonizeFlag = flags["daemonize"] === true;
   const logN = typeof flags["lines"] === "string" ? Number(flags["lines"]) || 20 : 20;
 
@@ -243,24 +257,47 @@ async function main(): Promise<void> {
     case "init":
       await cmdInit(dir, args[1]);
       break;
-    case "start":
-      await cmdStart(dir, daemonizeFlag);
+    case "start": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      // Multiple dirs only make sense as background daemons.
+      const bg = daemonizeFlag || dirs.length > 1;
+      for (const d of dirs) await cmdStart(d, bg);
       break;
-    case "stop":
-      await cmdStop(dir);
+    }
+    case "stop": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      for (const d of dirs) await cmdStop(d);
       break;
-    case "status":
-      await cmdStatus(dir);
+    }
+    case "status": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      for (const d of dirs) await cmdStatus(d);
       break;
-    case "log":
-      await cmdLog(dir, logN);
+    }
+    case "log": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      for (const d of dirs) await cmdLog(d, logN);
       break;
+    }
     case "doctor":
       await cmdDoctor(dir);
       break;
-    case "tui":
-      await cmdTui(dir, flags["render"] === true);
+    case "tui": {
+      // No dir given: if cwd is a project use it, otherwise pick the sole
+      // registered project (if exactly one) so `olsyncd tui` from anywhere works.
+      let tuiDir = dir;
+      if (!rawDir) {
+        const all = registry.listProjects();
+        const cwdHasConfig = existsSync(join(dir, ".olsync", "config.json"));
+        if (!cwdHasConfig && all.length === 1) tuiDir = all[0];
+        else if (!cwdHasConfig && all.length > 1) {
+          logger.error("Multiple projects registered — pass a directory to 'olsyncd tui <dir>'.");
+          process.exit(1);
+        }
+      }
+      await cmdTui(tuiDir, flags["render"] === true);
       break;
+    }
     case "":
     case "help":
     case "--help":
@@ -269,10 +306,10 @@ async function main(): Promise<void> {
 
 Usage:
   olsyncd init <local-dir>         Initialize a directory for syncing
-  olsyncd start [--daemonize]      Start the sync daemon (foreground or background)
-  olsyncd stop                     Stop a background daemon
-  olsyncd status                   Show daemon + per-file sync state
-  olsyncd log [--lines=N]          Tail the daemon log
+  olsyncd start [--daemonize] [--all]  Start the daemon (no dir = all registered projects)
+  olsyncd stop [--all]             Stop the daemon(s) (no dir = all)
+  olsyncd status [--all]           Show daemon + per-file sync state
+  olsyncd log [--lines=N] [--all]  Tail the daemon log(s)
   olsyncd doctor                   Run connectivity + auth checks
   olsyncd tui                      Open a tmux workspace: file tree + editor + agent
 `);

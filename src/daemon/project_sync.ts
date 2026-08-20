@@ -5,7 +5,7 @@
 // engines. The per-document correctness lives in `DocSyncEngine`.
 
 import { resolve, dirname } from "node:path";
-import { accessSync, mkdirSync, writeFileSync, renameSync, rmSync, readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { accessSync, mkdirSync, writeFileSync, renameSync, rmSync, readFileSync, readdirSync, statSync, existsSync, openSync, readSync, closeSync } from "node:fs";
 import { CONFIG_DIR } from "../config.js";
 import { logger } from "../logger.js";
 import { loadStored, type StoredCookie } from "../connection/cookieStore.js";
@@ -57,6 +57,7 @@ export class ProjectSync {
   private running = false;
   private statusTimer: NodeJS.Timeout | null = null;
   private probeTimer: NodeJS.Timeout | null = null;
+  private reconnecting = false;
 
   constructor(private config: DaemonConfig) {}
 
@@ -98,7 +99,7 @@ export class ProjectSync {
     logger.info(`Found ${docs.length} document(s) in project`);
 
     for (const doc of docs) {
-      const localPath = this.findLocalFile(doc.name, watch_dir);
+      const localPath = this.findLocalFile(doc.path);
       if (!localPath) {
         logger.warn(`  ${doc.name} [${doc._id}] - no local file, skipping`);
         continue;
@@ -143,7 +144,10 @@ export class ProjectSync {
     void this.syncStartupLocalFiles();
 
     this.writeStatus();
-    this.statusTimer = setInterval(() => this.writeStatus(), 5_000);
+    this.statusTimer = setInterval(() => {
+      this.writeStatus();
+      this.maybeRotateLog();
+    }, 5_000);
     this.statusTimer.unref?.();
 
     const probeMs = Number(process.env.OL_PROBE_INTERVAL_MS) || 30 * 60 * 1000;
@@ -161,20 +165,7 @@ export class ProjectSync {
     logger.info("Liveness probe...");
     for (const engine of this.engines.values()) {
       try {
-        const result = await joinDoc(engine.docId);
-        const shadow = getShadow(engine.docId);
-        if (shadow && result.version > shadow.version) {
-          setShadow({
-            docId: engine.docId,
-            path: engine.name,
-            text: result.docLines.join("\n"),
-            version: result.version,
-            inFlightOp: null,
-            bufferedOp: null,
-            state: "synchronized",
-          });
-          logger.warn(`  ${engine.name} was behind (v${shadow.version} -> v${result.version}); resynced`);
-        }
+        await engine.probe();
       } catch (err) {
         logger.warn(`Liveness probe failed for ${engine.name}: ${(err as Error).message} - forcing reconnect`);
         this.socket?.forceReconnect();
@@ -216,7 +207,9 @@ export class ProjectSync {
 
   private collectFiles(dir: string, out: string[] = []): string[] {
     for (const entry of readdirSync(dir)) {
-      if (entry === CONFIG_DIR) continue;
+      // Skip the daemon's own state dir, dotfiles, and heavy dependency trees
+      // (node_modules) that should never be mirrored to Overleaf.
+      if (entry === CONFIG_DIR || entry.startsWith(".")) continue;
       const full = resolve(dir, entry);
       try {
         if (statSync(full).isDirectory()) {
@@ -241,6 +234,28 @@ export class ProjectSync {
     };
     try {
       writeFileSync(resolve(this.config.watch_dir, CONFIG_DIR, "status.json"), JSON.stringify(status, null, 2));
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  private maybeRotateLog(): void {
+    try {
+      const logPath = resolve(this.config.watch_dir, CONFIG_DIR, "daemon.log");
+      const { size } = statSync(logPath);
+      // Cap at ~5MB; keep the last ~100KB so recent context survives rotation.
+      if (size > 5 * 1024 * 1024) {
+        const buf = Buffer.alloc(100 * 1024);
+        const fd = openSync(logPath, "r");
+        const bytesRead = readSync(fd, buf, 0, buf.length, size - buf.length);
+        closeSync(fd);
+        // Trim to the next newline so we don't leave a truncated first line.
+        let start = 0;
+        while (start < bytesRead && buf[start] !== 0x0a) start++;
+        if (start < bytesRead) start++;
+        writeFileSync(logPath, buf.subarray(start, bytesRead));
+        logger.info("rotated daemon.log (exceeded 5MB)");
+      }
     } catch {
       /* best-effort */
     }
@@ -283,20 +298,21 @@ export class ProjectSync {
     logger.info("Daemon stopped.");
   }
 
-  private collectDocs(folder: import("../connection/projectTypes.js").FolderEntity, out: Array<{ _id: string; name: string }> = []): Array<{ _id: string; name: string }> {
-    for (const doc of folder.docs) out.push(doc);
-    for (const f of folder.folders) this.collectDocs(f, out);
+  private collectDocs(folder: import("../connection/projectTypes.js").FolderEntity, parentPath = "", out: Array<{ _id: string; name: string; path: string }> = []): Array<{ _id: string; name: string; path: string }> {
+    const folderPath = folder._id === this.rootFolderId ? "" : parentPath ? `${parentPath}/${folder.name}` : folder.name;
+    for (const doc of folder.docs) {
+      const path = folderPath ? `${folderPath}/${doc.name}` : doc.name;
+      out.push({ _id: doc._id, name: doc.name, path });
+    }
+    for (const f of folder.folders) this.collectDocs(f, folderPath, out);
     return out;
   }
 
-  private findLocalFile(name: string, watchDir: string): string | null {
-    const direct = resolve(watchDir, name);
-    try {
-      accessSync(direct);
-      return direct;
-    } catch {
-      return null;
+  private findLocalFile(rel: string): string | null {
+    for (const ent of this.mirror.values()) {
+      if (ent.path === rel) return this.absLocal(ent.path);
     }
+    return null;
   }
 
   private buildMirror(folder: FolderEntity, parentPath: string, parentId: string | null): void {
@@ -614,16 +630,52 @@ export class ProjectSync {
 
   /** After a reconnect, re-join every doc and reconcile local vs server (§10.3). */
   private async onSocketReconnect(): Promise<void> {
-    logger.info(`Reconnecting ${this.engines.size} doc(s)...`);
-    for (const engine of this.engines.values()) {
-      try {
-        const rec = await this.joinAndReconcile(engine.docId, engine.name, engine.localPath);
-        logger.info(`  ${engine.name}: ${rec}`);
-      } catch (err) {
-        logger.error(`  Failed to re-join ${engine.name}: ${(err as Error).message}`);
-      }
+    if (this.reconnecting) {
+      logger.debug("reconnect already in progress - skipping");
+      return;
     }
-    logger.info("Reconnect complete.");
+    this.reconnecting = true;
+    try {
+      // Re-fetch the project tree: docs/folders added or removed
+      // remotely while disconnected never generate structure events, so without a
+      // mirror rebuild they would be invisible to the daemon until restart.
+      const root = this.socket?.joinedProject?.rootFolder?.[0];
+      if (root) this.buildMirror(root, "", null);
+
+      // Diff the mirror against the engines: re-join existing docs, create
+      // engines for new ones, drop engines for vanished ones.
+      const seen = new Set<string>();
+      for (const ent of this.mirror.values()) {
+        seen.add(ent.id);
+        let engine = this.engines.get(ent.id);
+        if (engine) {
+          // Existing engine: re-join + reconcile.
+          try {
+            const rec = await this.joinAndReconcile(engine.docId, engine.name, engine.localPath);
+            logger.info(`  ${engine.name}: ${rec}`);
+          } catch (err) {
+            logger.error(`  Failed to re-join ${engine.name}: ${(err as Error).message}`);
+          }
+        } else if (ent.kind === "doc") {
+          // New remote doc with no engine yet.
+          engine = new DocSyncEngine(ent.id, ent.name, this.absLocal(ent.path));
+          this.engines.set(ent.id, engine);
+          const rec = await this.joinAndReconcile(engine.docId, engine.name, engine.localPath);
+          logger.info(`  ${engine.name}: ${rec} (new)`);
+        }
+      }
+      // Drop engines for docs that vanished from the mirror.
+      for (const [id, engine] of this.engines) {
+        if (!seen.has(id)) {
+          this.engines.delete(id);
+          removeShadow(id);
+          logger.info(`  ${engine.name}: removed (no longer in project)`);
+        }
+      }
+      logger.info("Reconnect complete.");
+    } finally {
+      this.reconnecting = false;
+    }
   }
 
   /**
@@ -636,6 +688,24 @@ export class ProjectSync {
     const result = await joinDoc(docId);
     const serverText = result.docLines.join("\n");
 
+    const rec = reconcileFile(localPath, serverText, result.version, this.config.watch_dir, relPath(this.config.watch_dir, localPath));
+
+    // Merge-first reconciliation policy (unifies startup, reconnect, and resync):
+    // a successful 3-way merge means the local portion survived and must be pushed up
+    // so the server converges to the merged state. `onLocalEdit` sets shadow.text
+    // = merged and returns the local delta to push; never silently drop a local edit.
+    // Only an overlapping conflict surfaces a `.remote` sidecar.
+    if (rec.status === "merged" && rec.merged) {
+      const engine = this.engines.get(docId);
+      if (engine) {
+        await engine.pushLocalEdit(rec.merged);
+        logger.info(`  ${name}: ${rec.message}; pushing local portion`);
+      }
+      return rec.status;
+    }
+
+    // No merge needed: the server is authoritative. Set the shadow to the
+    // server state; on conflict, keep the local file and surface a `.remote` sidecar.
     setShadow({
       docId,
       path: name,
@@ -646,11 +716,7 @@ export class ProjectSync {
       state: "synchronized",
     });
 
-    const rec = reconcileFile(localPath, serverText, result.version, this.config.watch_dir, relPath(this.config.watch_dir, localPath));
     switch (rec.status) {
-      case "merged":
-        logger.warn(`  ${name}: ${rec.message}`);
-        break;
       case "conflict":
         logger.warn(`  ${name}: ${rec.message}`);
         break;

@@ -137,11 +137,6 @@ export interface UiDeps {
   getAgentLabel: () => string;
 }
 
-function clampScroll(pane: Pane): number {
-  const max = Math.max(0, pane.lines.length - 1);
-  return Math.min(Math.max(0, pane.scroll), max);
-}
-
 export async function runUi(deps: UiDeps): Promise<void> {
   const { watchDir, refreshMs } = deps;
   const logTail = new LogTail(watchDir);
@@ -186,7 +181,8 @@ export async function runUi(deps: UiDeps): Promise<void> {
       deps.getAgentLabel(),
     );
     const out: string[] = [];
-    out.push(`${ESC}2J${ESC}H`);
+    // Home without full clear avoids flicker; previous content is overwritten line by line.
+    out.push(`${ESC}H${ESC}J`);
     for (const line of screen.tree.lines.slice(screen.tree.scroll, screen.tree.scroll + (rows - LOG_HEIGHT - STATUS_HEIGHT))) {
       out.push(line);
     }
@@ -209,7 +205,10 @@ export async function runUi(deps: UiDeps): Promise<void> {
       const idx = flat.findIndex((f) => f.node.rel === selectedRel);
       const next = idx === -1 ? 0 : Math.max(0, Math.min(idx + delta, flat.length - 1));
       selectedRel = flat[next].node.rel;
-      treeScroll = 0;
+      // Keep the selection within the visible tree viewport.
+      const viewportRows = (process.stdout.rows ?? 24) - LOG_HEIGHT - STATUS_HEIGHT;
+      const targetScroll = Math.max(0, next - Math.floor(viewportRows / 2));
+      treeScroll = Math.min(targetScroll, Math.max(0, flat.length - viewportRows));
       draw();
     };
 

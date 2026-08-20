@@ -26,6 +26,13 @@ olsyncd doctor --help     # not a real flag; instead:
 node dist/cli/index.js    # prints the help text
 ```
 
+> **From anywhere:** once a directory has been `init`'d it is registered globally
+> (`~/.config/olsyncd/projects.json`). After that `olsyncd start`, `olsyncd stop`,
+> `olsyncd status` and `olsyncd log` with **no directory argument** mean
+> "all registered projects" — so a single `olsyncd start` / `olsyncd stop` from
+> any shell controls every project. Pass an explicit `<dir>` or `--all` to be
+> specific.
+
 ## 2. Your first sync
 
 ### 2.1 Initialize a directory

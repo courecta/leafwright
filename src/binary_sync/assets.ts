@@ -9,8 +9,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { extname } from "node:path";
 import { logger } from "../logger.js";
+import { isInsecure } from "../config.js";
 import { OverleafApiError, OverleafAuthError } from "../connection/errors.js";
 import type { StoredCookie } from "../connection/cookieStore.js";
+
+function fetchOpts(): RequestInit {
+  if (isInsecure()) process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+  return {};
+}
 
 const BINARY_EXTENSIONS = [
   ".png", ".jpg", ".jpeg", ".gif", ".svg", ".pdf",
@@ -56,6 +62,7 @@ export async function uploadFile(
       "X-Csrf-Token": identity.csrf,
     },
     body: form,
+    ...fetchOpts(),
   });
 
   if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400 && /\/login/.test(res.headers.get("location") ?? ""))) {
@@ -79,6 +86,7 @@ export async function downloadFile(
     method: "GET",
     redirect: "manual",
     headers: { Cookie: identity.cookie, Connection: "keep-alive" },
+    ...fetchOpts(),
   });
   if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400 && /\/login/.test(res.headers.get("location") ?? ""))) {
     throw new OverleafAuthError(`download rejected (${res.status}) — session expired`);

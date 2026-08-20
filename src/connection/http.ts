@@ -1,6 +1,6 @@
 // Ported from overleaf-mcp (AGPL-3.0-or-later)
 
-import { getCsrfOverride } from "../config.js";
+import { getCsrfOverride, isInsecure } from "../config.js";
 import { logger } from "../logger.js";
 import { loadStored, saveStored, clearStored, type StoredCookie } from "./cookieStore.js";
 import { OverleafApiError, OverleafAuthError } from "./errors.js";
@@ -35,6 +35,7 @@ async function getProjectMeta(baseUrl: string, cookie: string): Promise<ProjectM
     method: "GET",
     redirect: "manual",
     headers: { Cookie: cookie, Connection: "keep-alive" },
+    ...fetchOptions(),
   });
   throwIfAuthBad(res);
 
@@ -80,7 +81,12 @@ export async function discoverAndSaveCsrf(baseUrl: string, cookie: string): Prom
 export async function evictAndRediscover(baseUrl: string): Promise<StoredCookie> {
   await clearStored(baseUrl).catch(() => undefined);
   pending.delete(new URL(baseUrl).host);
-  return getIdentity(baseUrl);
+  // No valid session remains after eviction — the daemon cannot silently
+  // re-launch a browser login. Surface a clear, actionable error so the
+  // caller (or withAuthRetry) can ask the user to re-run `olsyncd init`.
+  throw new OverleafAuthError(
+    `Session for ${new URL(baseUrl).host} expired and was cleared. Run 'olsyncd init' to re-authenticate.`,
+  );
 }
 
 export async function withAuthRetry<T>(baseUrl: string, op: () => Promise<T>): Promise<T> {
@@ -88,12 +94,11 @@ export async function withAuthRetry<T>(baseUrl: string, op: () => Promise<T>): P
     return await op();
   } catch (err) {
     if (err instanceof OverleafAuthError) {
-      logger.info(`auth error, disconnecting socket and retrying: ${err.message}`);
+      logger.info(`auth error, disconnecting socket: ${err.message}`);
       disconnectActive();
-      const identity = await evictAndRediscover(baseUrl);
-      if (identity.cookie) {
-        return await op();
-      }
+      // Evict the stale session so the next CLI invocation prompts for login.
+      await clearStored(baseUrl).catch(() => undefined);
+      pending.delete(new URL(baseUrl).host);
     }
     throw err;
   }
@@ -106,12 +111,22 @@ function validateHostname(url: string): void {
   }
 }
 
+function fetchOptions(): RequestInit {
+  if (isInsecure()) {
+    // For self-signed CE instances, globally disable TLS verification for
+    // the process. This affects both fetch and WebSocket.
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+  }
+  return {};
+}
+
 export async function olGet(baseUrl: string, path: string, identity: StoredCookie): Promise<Response> {
   validateHostname(baseUrl);
   const res = await fetch(joinUrl(baseUrl, path), {
     method: "GET",
     redirect: "manual",
     headers: { Cookie: identity.cookie, Connection: "keep-alive" },
+    ...fetchOptions(),
   });
   throwIfAuthBad(res);
   return res;
@@ -134,6 +149,7 @@ export async function olPostJson(
       "X-Csrf-Token": identity.csrf,
     },
     body: JSON.stringify({ _csrf: identity.csrf, ...body }),
+    ...fetchOptions(),
   });
   throwIfAuthBad(res);
   return res;
@@ -157,6 +173,7 @@ export async function listProjects(baseUrl: string, identity: StoredCookie): Pro
       Accept: "application/json",
     },
     body: "{}",
+    ...fetchOptions(),
   });
   if (res.status === 401 || res.status === 403) {
     throw new OverleafAuthError(`listing projects rejected (${res.status}) — session expired`);
@@ -183,6 +200,7 @@ export async function olDelete(
       Connection: "keep-alive",
       "X-Csrf-Token": identity.csrf,
     },
+    ...fetchOptions(),
   });
   throwIfAuthBad(res);
   return res;

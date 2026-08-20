@@ -99,7 +99,7 @@ export function createWorkspace(opts: WorkspaceOptions): string {
   // Pane 1: editor.
   run(["split-window", "-h", "-t", `${name}:0.0`, `${opts.editor}`]);
   // Pane 2: agent, or a thin bar.
-  const agentCmd = opts.agent ? `${opts.agent} ${shellQuote(opts.watchDir)}` : "printf '\\n no agent\\n'; sleep 3600";
+  const agentCmd = opts.agent ? `${opts.agent} ${shellQuote(opts.watchDir)}` : "printf '\\n no agent\\n'; sleep 2147483647";
   run(["split-window", "-h", "-t", `${name}:0.1`, agentCmd]);
 
   // Layout: left pane = 30% of width; right pane = agent width (or 4 cols bar).

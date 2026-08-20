@@ -5,8 +5,9 @@
 // driven from a shell without blocking.
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdirSync, openSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdirSync, openSync, statSync, readSync, closeSync } from "node:fs";
 import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CONFIG_DIR } from "../config.js";
 import { logger } from "../logger.js";
 
@@ -59,7 +60,7 @@ export async function daemonize(dir: string): Promise<{ pid: number; ok: boolean
   const logFd = openSync(logFile(dir), "a");
   mkdirSync(dirname(pidFile(dir)), { recursive: true });
 
-  const script = resolve(dirname(new URL(import.meta.url).pathname), "..", "..", "dist", "cli", "index.js");
+  const script = resolve(dirname(fileURLToPath(import.meta.url)), "..", "cli", "index.js");
   const child = spawn(
     process.execPath,
     [script, "start", dir],
@@ -72,18 +73,26 @@ export async function daemonize(dir: string): Promise<{ pid: number; ok: boolean
   const pid = child.pid;
   writeFileSync(pidFile(dir), String(pid), "utf-8");
 
-  // Poll the log for the "Daemon running" ready line.
+  // Poll the log for the "Daemon running" ready line. Only scan bytes
+  // written AFTER we spawned — historical "Fatal"/"failed" lines from a prior run must not permanently break readiness.
   const deadline = Date.now() + READY_TIMEOUT_MS;
+  let startOffset = 0;
+  try {
+    startOffset = statSync(logFile(dir)).size;
+  } catch {
+    /* log not yet written */
+  }
   let ok = false;
   while (Date.now() < deadline) {
     if (!isAlive(pid)) break;
     try {
+      const size = statSync(logFile(dir)).size;
       const log = readFileSync(logFile(dir), "utf-8");
-      if (log.includes("Daemon running")) {
+      if (log.slice(startOffset).includes("Daemon running")) {
         ok = true;
         break;
       }
-      if (log.includes("Fatal") || log.includes("failed")) {
+      if (log.slice(startOffset).includes("Fatal") || log.slice(startOffset).includes("failed")) {
         break;
       }
     } catch {
@@ -126,19 +135,24 @@ export async function stop(dir: string): Promise<void> {
 export function status(dir: string): { pid: number | null; running: boolean; logTail: string } {
   const pid = readPid(dir);
   const running = pid !== null && isAlive(pid);
-  let logTail = "";
-  try {
-    const lines = readFileSync(logFile(dir), "utf-8").split("\n");
-    logTail = lines.slice(-15).join("\n");
-  } catch {
-    /* no log yet */
-  }
-  return { pid, running, logTail };
+  return { pid, running, logTail: tailLog(dir, 15) };
 }
 
 export function tailLog(dir: string, n = 20): string {
+  const file = logFile(dir);
   try {
-    const lines = readFileSync(logFile(dir), "utf-8").split("\n");
+    const size = statSync(file).size;
+    // Cap the read to ~64KB; more than enough for n=20 lines and avoids
+    // reading megabytes from a daemon.log that has grown over a long uptime.
+    const maxBytes = Math.min(size, 64 * 1024);
+    const buf = Buffer.alloc(maxBytes);
+    const fd = openSync(file, "r");
+    const bytesRead = readSync(fd, buf, 0, maxBytes, size - maxBytes);
+    closeSync(fd);
+    const text = buf.toString("utf-8", 0, bytesRead);
+    const lines = text.split("\n");
+    // The head of the buffer may be a truncated first line; drop it.
+    if (lines.length > 0 && size > maxBytes) lines.shift();
     return lines.slice(-n).join("\n");
   } catch {
     return "(no daemon log yet)";
