@@ -9,6 +9,7 @@ export interface StoredCookie {
   cookie: string;
   csrf: string;
   userId?: string;
+  userEmail?: string;
   savedAt: number;
 }
 

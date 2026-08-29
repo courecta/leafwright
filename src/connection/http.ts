@@ -25,6 +25,7 @@ function throwIfAuthBad(res: Response): void {
 interface ProjectMeta {
   csrf: string;
   userId?: string;
+  userEmail?: string;
 }
 
 async function getProjectMeta(baseUrl: string, cookie: string): Promise<ProjectMeta> {
@@ -45,7 +46,8 @@ async function getProjectMeta(baseUrl: string, cookie: string): Promise<ProjectM
     throw new OverleafAuthError("Could not find ol-csrfToken meta tag — set OL_CSRF env var to override");
   }
   const userId = html.match(/<meta\s+name="ol-user_id"\s+content="([^"]+)"/)?.[1];
-  return { csrf, userId };
+  const userEmail = html.match(/<meta\s+name="ol-usersEmail"\s+content="([^"]+)"/)?.[1];
+  return { csrf, userId, userEmail };
 }
 
 const pending = new Map<string, Promise<StoredCookie>>();
@@ -73,9 +75,17 @@ export async function getIdentity(baseUrl: string): Promise<StoredCookie> {
 }
 
 export async function discoverAndSaveCsrf(baseUrl: string, cookie: string): Promise<StoredCookie> {
-  const { csrf, userId } = await getProjectMeta(baseUrl, cookie);
+  const { csrf, userId, userEmail } = await getProjectMeta(baseUrl, cookie);
   await saveStored(baseUrl, cookie, csrf, userId);
-  return { cookie, csrf, userId, savedAt: Date.now() };
+  // userEmail is not persisted in the cookie store (kept for display only).
+  return { cookie, csrf, userId, userEmail: userEmail ?? "", savedAt: Date.now() } as StoredCookie & { userEmail?: string };
+}
+
+export async function getAccountEmail(baseUrl: string, identity: StoredCookie): Promise<string> {
+  // Prefer the email already known from the last CSRF discovery; otherwise
+  // re-fetch the dashboard HTML which always contains ol-usersEmail.
+  const { userEmail } = await getProjectMeta(baseUrl, identity.cookie);
+  return userEmail ?? "";
 }
 
 export async function evictAndRediscover(baseUrl: string): Promise<StoredCookie> {

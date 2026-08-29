@@ -2,6 +2,7 @@
 
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { getServerUrl, loadProjectConfig, CONFIG_DIR, CONFIG_FILE } from "../config.js";
 import { logger } from "../logger.js";
@@ -9,7 +10,8 @@ import { startDaemon, daemonize, stop as stopDaemon, status as daemonStatus, tai
 import { loadStored } from "../connection/cookieStore.js";
 import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection/socket.js";
 import { captureCookie } from "../connection/browserLogin.js";
-import { discoverAndSaveCsrf, listProjects } from "../connection/http.js";
+import { discoverAndSaveCsrf, listProjects, getAccountEmail } from "../connection/http.js";
+import { OverleafAuthError } from "../connection/errors.js";
 import { cmdTui } from "../tui/index.js";
 import * as registry from "../registry.js";
 
@@ -82,7 +84,18 @@ async function cmdInit(localDir: string, explicitProjectId?: string): Promise<vo
   // 2) Resolve the project id: explicit arg, or interactive picker.
   let projectId = explicitProjectId;
   if (!projectId) {
-    const projects = await listProjects(server, identity);
+    let projects: Awaited<ReturnType<typeof listProjects>> = [];
+    try {
+      projects = await listProjects(server, identity);
+    } catch (err) {
+      if (err instanceof OverleafAuthError) {
+        console.log("  Stored session expired — opening your browser to sign in again...");
+        const cookie = await captureCookie(server);
+        identity = await discoverAndSaveCsrf(server, cookie);
+        console.log("  Session refreshed.");
+        projects = await listProjects(server, identity);
+      } else throw err;
+    }
     if (projects.length === 0) {
       console.log("  No projects found for this account.");
       projectId = (await ask("  Paste a project id (or Enter to abort): ")) || "";
@@ -114,6 +127,90 @@ async function cmdInit(localDir: string, explicitProjectId?: string): Promise<vo
   registry.addProject(dir);
   console.log(`  Wrote ${configPath}`);
   console.log("  Done. Run 'olsyncd start' (from anywhere) or 'olsyncd start --daemonize' to begin syncing.");
+}
+
+function sanitizeForPath(name: string): string {
+  // Keep it filesystem-friendly: lower-ish, no slashes, no leading dots.
+  let s = name.trim().replace(/[\/\\]+/g, "-").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!s || s === "." || s === "..") s = "project";
+  // Cap length to avoid ENAMETOOLONG.
+  if (s.length > 80) s = s.slice(0, 80).replace(/-+$/g, "");
+  return s;
+}
+
+async function deriveAccountHome(server: string, identity: { cookie: string; csrf: string }): Promise<string> {
+  let email = "";
+  try {
+    email = await getAccountEmail(server, identity as unknown as Parameters<typeof getAccountEmail>[1]);
+  } catch {
+    /* ignore — fallback below */
+  }
+  const localPart = email ? email.split("@")[0] : "";
+  const baseName = localPart ? sanitizeForPath(localPart) : sanitizeForPath(new URL(server).host);
+  return join(homedir(), `overleaf-${baseName}`);
+}
+
+async function cmdClone(projectQuery?: string, explicitDir?: string): Promise<void> {
+  const server = getServerUrl();
+
+  // Ensure auth (browser login if needed).
+  let identity = await loadStored(server);
+  if (!identity) {
+    console.log("  No stored session — opening your browser to sign in...");
+    const cookie = await captureCookie(server);
+    identity = await discoverAndSaveCsrf(server, cookie);
+    console.log("  Session captured.");
+  } else if (!identity.csrf || identity.csrf === "placeholder") {
+    identity = await discoverAndSaveCsrf(server, identity.cookie);
+  }
+
+  // Resolve project (by id or name, or interactive picker).
+  let projects: Awaited<ReturnType<typeof listProjects>> = [];
+  try {
+    projects = await listProjects(server, identity);
+  } catch (err) {
+    if (err instanceof OverleafAuthError) {
+      console.log("  Stored session expired — opening your browser to sign in again...");
+      const cookie = await captureCookie(server);
+      identity = await discoverAndSaveCsrf(server, cookie);
+      console.log("  Session refreshed.");
+      projects = await listProjects(server, identity);
+    } else throw err;
+  }
+  let project: { id: string; name: string } | undefined;
+  if (projectQuery) {
+    project = projects.find((p) => p.id === projectQuery) ?? projects.find((p) => p.name === projectQuery);
+    if (!project) {
+      logger.error(`No project matching '${projectQuery}'. Use 'olsyncd clone' with no args to pick interactively.`);
+      process.exit(1);
+    }
+  } else if (projects.length === 0) {
+    const id = (await ask("  Paste a project id (or Enter to abort): ")).trim();
+    if (!id) process.exit(0);
+    const found = projects.find((p) => p.id === id);
+    project = found ?? { id, name: sanitizeForPath(id.slice(0, 8)) };
+  } else {
+    console.log("  Projects:");
+    projects.forEach((p, i) => console.log(`    [${i + 1}] ${p.name}  (${p.id})`));
+    const sel = await ask(`  Select project [1-${projects.length}] or paste an id: `);
+    const n = Number(sel);
+    if (Number.isInteger(n) && n >= 1 && n <= projects.length) project = projects[n - 1];
+    else if (sel) project = projects.find((p) => p.id === sel) ?? { id: sel, name: sanitizeForPath(sel.slice(0, 8)) };
+    else process.exit(0);
+  }
+
+  // Determine target directory: explicit --dir / positional, or derived home.
+  let targetDir: string;
+  if (explicitDir) {
+    targetDir = resolve(explicitDir);
+  } else {
+    const home = await deriveAccountHome(server, identity);
+    targetDir = join(home, sanitizeForPath(project.name));
+  }
+
+  // Delegate to init (which writes config and registers). Reuse its logic.
+  console.log(`  Cloning '${project.name}' → ${targetDir}`);
+  await cmdInit(targetDir, project.id);
 }
 
 async function cmdStart(localDir: string, daemonizeFlag: boolean): Promise<void> {
@@ -257,6 +354,16 @@ async function main(): Promise<void> {
     case "init":
       await cmdInit(dir, args[1]);
       break;
+    case "clone": {
+      // `olsyncd clone [project] [dir]` — project can be name or id; dir optional.
+      // No bulk clone: one project per invocation.
+      const q = args[0] as string | undefined;
+      // Support `olsyncd clone --dir <path> <project>` style as well.
+      const dirFlag = typeof flags["dir"] === "string" ? (flags["dir"] as string) : undefined;
+      const positionalDir = args[1] as string | undefined;
+      await cmdClone(q, dirFlag ?? positionalDir);
+      break;
+    }
     case "start": {
       const dirs = resolveTargetDirs(rawDir, flags);
       // Multiple dirs only make sense as background daemons.
@@ -306,6 +413,8 @@ async function main(): Promise<void> {
 
 Usage:
   olsyncd init <local-dir>         Initialize a directory for syncing
+  olsyncd clone [project] [dir]    Clone a project into ~/overleaf-<user>/<name> (per-project, no bulk)
+    --dir <path>                   Override target directory
   olsyncd start [--daemonize] [--all]  Start the daemon (no dir = all registered projects)
   olsyncd stop [--all]             Stop the daemon(s) (no dir = all)
   olsyncd status [--all]           Show daemon + per-file sync state
