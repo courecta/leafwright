@@ -17,6 +17,8 @@ import { FileWatcher } from "../watcher/watcher.js";
 import { markSelfWrite, markPathSelfWrite } from "../watcher/self_write.js";
 import { reconcileFile, relPath } from "../reconciliation/startup.js";
 import { isBinaryPath, uploadFile, downloadFile, BINARY_GLOBS } from "../binary_sync/assets.js";
+import { IgnoreMatcher } from "../watcher/ignore.js";
+import { Mutex } from "../sync_engine/mutex.js";
 import type { ProjectEntity, FolderEntity } from "../connection/projectTypes.js";
 
 interface MirrorEntity {
@@ -58,8 +60,12 @@ export class ProjectSync {
   private statusTimer: NodeJS.Timeout | null = null;
   private probeTimer: NodeJS.Timeout | null = null;
   private reconnecting = false;
+  private readonly ignore: IgnoreMatcher;
+  private readonly folderLock = new Mutex();
 
-  constructor(private config: DaemonConfig) {}
+  constructor(private config: DaemonConfig) {
+    this.ignore = new IgnoreMatcher(config.watch_dir);
+  }
 
   async start(): Promise<void> {
     this.running = true;
@@ -137,6 +143,8 @@ export class ProjectSync {
       onChange: (filePath: string, content: string) => this.handleFileChange(filePath, content),
       onAdd: (filePath: string) => this.handleLocalFileAdded(filePath),
       onUnlink: (filePath: string) => this.handleLocalFileRemoved(filePath),
+      isIgnored: (filePath: string, isDir?: boolean) =>
+        this.isLocallyIgnored(relPath(watch_dir, filePath), isDir),
     });
 
     logger.info(`Daemon running. Watching ${this.engines.size} file(s)...`);
@@ -212,7 +220,9 @@ export class ProjectSync {
       if (entry === CONFIG_DIR || entry.startsWith(".")) continue;
       const full = resolve(dir, entry);
       try {
-        if (statSync(full).isDirectory()) {
+        const isDir = statSync(full).isDirectory();
+        if (this.isLocallyIgnored(relPath(this.config.watch_dir, full), isDir)) continue;
+        if (isDir) {
           this.collectFiles(full, out);
         } else {
           out.push(full);
@@ -507,22 +517,97 @@ export class ProjectSync {
     logger.info(`  Tree: removed ${ent.path}`);
   }
 
+  /** True if rel is, or lies under, an entity that exists in the Overleaf project. */
+  private isTracked(rel: string): boolean {
+    for (const e of this.mirror.values()) {
+      if (e.path === rel || e.path.startsWith(rel + "/")) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Should a local path be kept out of Overleaf? Only untracked paths can be
+   * ignored: anything already in the project keeps syncing (see ignore.ts).
+   */
+  private isLocallyIgnored(rel: string, isDir?: boolean): boolean {
+    if (!rel || rel === ".") return false;
+    return !this.isTracked(rel) && this.ignore.ignores(rel, isDir);
+  }
+
+  private folderIdForPath(relDir: string): string | null {
+    if (!relDir) return this.rootFolderId;
+    for (const e of this.mirror.values()) {
+      if (e.kind === "folder" && e.path === relDir) return e.id;
+    }
+    return null;
+  }
+
+  /**
+   * Make sure every folder on relDir exists in Overleaf, creating missing ones,
+   * and return the deepest folder's id. Serialized so two new files in the same
+   * new folder don't both try to create it.
+   */
+  private ensureRemoteFolder(relDir: string): Promise<string> {
+    return this.folderLock.runExclusive(async () => {
+      if (!this.identity || !this.rootFolderId) throw new Error("not connected");
+      let parentId = this.rootFolderId;
+      let path = "";
+      for (const seg of relDir.split("/").filter(Boolean)) {
+        path = path ? `${path}/${seg}` : seg;
+        const existing = this.folderIdForPath(path);
+        if (existing) {
+          parentId = existing;
+          continue;
+        }
+        const res = await olPostJson(
+          this.config.server,
+          `/project/${this.config.project_id}/folder`,
+          { name: seg, parent_folder_id: parentId },
+          this.identity,
+        );
+        if (!res.ok) throw new Error(`create folder ${path} failed (${res.status})`);
+        const folder = (await res.json()) as { _id?: string };
+        if (!folder._id) throw new Error(`create folder ${path}: no id in response`);
+        // Record it now; the reciveNewFolder broadcast that follows is idempotent.
+        this.mirror.set(folder._id, { id: folder._id, kind: "folder", name: seg, path, parentId });
+        logger.info(`  Local->remote: created Overleaf folder ${path}`);
+        parentId = folder._id;
+      }
+      return parentId;
+    });
+  }
+
   /** A new local file appeared: create it in Overleaf (doc, or binary upload). */
   private async handleLocalFileAdded(filePath: string): Promise<void> {
     if (!this.identity || !this.rootFolderId) return;
     const rel = relPath(this.config.watch_dir, filePath);
-    const name = rel.split("/").pop() ?? rel;
+    const slash = rel.lastIndexOf("/");
+    const name = slash >= 0 ? rel.slice(slash + 1) : rel;
+    const relDir = slash >= 0 ? rel.slice(0, slash) : "";
 
     // Skip self-writes and files already known in the mirror.
     const isKnown = [...this.mirror.values()].some((e) => e.path === rel);
     if (isKnown) return;
+    if (this.isLocallyIgnored(rel, false)) {
+      logger.debug(`  Local->remote: ${rel} is ignored (.olsyncignore)`);
+      return;
+    }
+
+    // Create the file in its own folder, not the project root.
+    let folderId: string;
+    try {
+      folderId = await this.ensureRemoteFolder(relDir);
+    } catch (err) {
+      logger.warn(`  Local->remote: could not create folder for ${rel}: ${(err as Error).message}`);
+      return;
+    }
 
     if (isBinaryPath(filePath)) {
       try {
         await uploadFile(
           this.config.server,
           this.config.project_id,
-          this.rootFolderId,
+          folderId,
           this.identity,
           filePath,
           name,
@@ -538,7 +623,7 @@ export class ProjectSync {
       const res = await olPostJson(
         this.config.server,
         `/project/${this.config.project_id}/doc`,
-        { name, parent_folder_id: this.rootFolderId },
+        { name, parent_folder_id: folderId },
         this.identity,
       );
       if (res.ok) {

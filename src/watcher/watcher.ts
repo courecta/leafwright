@@ -2,7 +2,7 @@
 // Uses polling by default for reliability across WSL/containers/remote filesystems.
 
 import chokidar from "chokidar";
-import { statSync, readFileSync } from "node:fs";
+import { statSync, readFileSync, type Stats } from "node:fs";
 import { extname } from "node:path";
 import { debounce } from "./debounce.js";
 import { isSelfWrite, isPathSelfWrite, markSelfWrite } from "./self_write.js";
@@ -18,6 +18,8 @@ export interface WatcherOptions {
   onChange: (path: string, content: string) => void;
   onAdd?: (path: string) => void;
   onUnlink?: (path: string) => void;
+  /** Extra exclusions (e.g. .olsyncignore). isDir is set when chokidar knows it. */
+  isIgnored?: (path: string, isDir?: boolean) => boolean;
   usePolling?: boolean;
 }
 
@@ -43,8 +45,14 @@ export class FileWatcher {
 
   start(opts: WatcherOptions): void {
     this.patterns = opts.patterns;
+    const isIgnored = opts.isIgnored;
     this.watcher = chokidar.watch(opts.dir, {
-      ignored: DEFAULT_EXCLUDES,
+      // Skipping ignored directories here also stops polling them, which
+      // matters for big trees like node_modules/ or a folder of PDFs.
+      ignored: (path: string, stats?: Stats) => {
+        if (DEFAULT_EXCLUDES.test(path)) return true;
+        return isIgnored ? isIgnored(path, stats ? stats.isDirectory() : undefined) : false;
+      },
       ignoreInitial: true,
       persistent: true,
       usePolling: opts.usePolling ?? true,

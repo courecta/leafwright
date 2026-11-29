@@ -140,6 +140,8 @@ Per-project settings live in `.olsync/config.json` inside your watch directory (
 | `debounce_ms` | Coalescing window for rapid consecutive saves |
 | `cookie_path` | Reserved; session cookies are stored globally (below), not per project |
 
+**Keeping files out of Overleaf:** list them in `.olsyncignore` (gitignore syntax; `init` writes a template). By default `node_modules/`, venvs, `_minted*/`, `*.remote` sidecars and the compiled `X.pdf` next to `X.tex` are never uploaded. Files already in the Overleaf project always sync. See [docs/USAGE.md §5.1a](docs/USAGE.md#51a-olsyncignore).
+
 Your **session cookie** (and CSRF token) live in `~/.config/olsyncd/cookie.json` (or `$XDG_CONFIG_HOME/olsyncd/`), shared across projects for the same host. `olsyncd init` will not ask you to log in again for that host.
 
 ### Environment variables

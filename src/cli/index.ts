@@ -14,6 +14,7 @@ import { discoverAndSaveCsrf, listProjects, getAccountEmail } from "../connectio
 import { OverleafAuthError } from "../connection/errors.js";
 import { cmdTui } from "../tui/index.js";
 import * as registry from "../registry.js";
+import { IGNORE_FILE, IGNORE_TEMPLATE } from "../watcher/ignore.js";
 
 interface CliArgs {
   command: string;
@@ -126,6 +127,11 @@ async function cmdInit(localDir: string, explicitProjectId?: string): Promise<vo
   writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
   registry.addProject(dir);
   console.log(`  Wrote ${configPath}`);
+  const ignorePath = join(dir, IGNORE_FILE);
+  if (!existsSync(ignorePath)) {
+    writeFileSync(ignorePath, IGNORE_TEMPLATE, "utf-8");
+    console.log(`  Wrote ${ignorePath} (edit it to keep local files out of Overleaf)`);
+  }
   console.log("  Done. Run 'olsyncd start' (from anywhere) or 'olsyncd start --daemonize' to begin syncing.");
 }
 

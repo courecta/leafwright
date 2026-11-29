@@ -105,7 +105,7 @@ Because it speaks Overleaf's real-time protocol directly, it behaves exactly lik
 |---|---|---|
 | Text documents | `.tex`, `.bib` (anything matching `watch_paths`) | OT ops, character-precise |
 | Binary assets | `.png`, `.jpg`, `.pdf`, `.svg`, `.cls`, … | Whole-file upload/download on change |
-| Local-only new file | a `.tex` you create | Created in Overleaf at the project root |
+| Local-only new file | a `.tex` you create, e.g. `sections/intro.tex` | Created in Overleaf at the same path; missing folders are created first. Skipped if `.olsyncignore` matches it |
 | Remote new file | a collaborator adds one | Downloaded/written to your local dir |
 | Deletes | file removed locally | Removed from Overleaf (after a 1.5 s grace to avoid truncate-rewrite false positives) |
 | Renames/moves (remote) | collaborator renames | Mirrored to the local filesystem |
@@ -147,6 +147,22 @@ When the daemon starts (or reconnects), it cannot assume your local files match 
 - **`watch_paths`** controls which files are treated as **OT text documents**. Any file *not* matching these globs is treated as a binary asset and synced whole-file — so an image is uploaded even if `watch_paths` only lists `.tex`.
 - Binary extensions are fixed: `.png .jpg .jpeg .gif .svg .pdf .eps .bmp .tiff .ico .woff .woff2` (see `src/binary_sync/assets.ts`). Other non-text extensions (e.g. `.csv`) are **not** watched unless added to `watch_paths`.
 - **`cookie_path`** is reserved; cookies are stored globally per-host (see below).
+
+### 5.1a `.olsyncignore`
+
+A `.olsyncignore` file in the watch directory lists local files that must **never be created in Overleaf**. `olsyncd init` writes a commented template. It uses `.gitignore` syntax: `name` matches at any depth, `dir/` matches directories only, a leading or inner `/` anchors to the root, `*`/`?` stay within one path segment, `**` crosses directories, `!pattern` re-includes, and the last matching rule wins. A file inside an ignored directory can't be re-included.
+
+```gitignore
+papers/                 # downloaded reference PDFs
+build/
+!figures/diagram.pdf    # re-include a standalone TikZ figure
+```
+
+Built-in rules apply when none of yours match (so `!pattern` overrides them): `node_modules/`, `__pycache__/`, `venv/`, `.venv/`, `_minted*/`, `*.synctex.gz`, `*.remote` conflict sidecars, and **`X.pdf` when `X.tex` sits beside it**, which is what a local `latexmk`/`pdflatex` build produces.
+
+Notes:
+- The ignore list only stops *new* local files. A file that already exists in the Overleaf project keeps syncing in both directions even if a rule matches it.
+- Edits to `.olsyncignore` apply to new files right away. Ignored directories aren't watched at all (which keeps polling cheap), so after *un-ignoring* a directory, restart the daemon to pick up the files already inside it.
 
 ### 5.2 Environment variables
 
