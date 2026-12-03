@@ -14,6 +14,7 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -188,8 +189,12 @@ def new_run_dir(project: Project, name: str) -> Path:
 
 
 def execute(project: Project, command: list[str], name: str | None = None,
-            echo: bool = True) -> Run:
-    """Run command from the project root, recording everything about it."""
+            echo: bool = True, timeout: float | None = None) -> Run:
+    """Run command from the project root, recording everything about it.
+
+    With timeout (seconds), the command is killed when it runs over and the run
+    records exit code -9.
+    """
     if not command:
         raise LeafwrightError("nothing to run; usage: leafwright run [--name NAME] -- <command>")
     name = name or default_name(command)
@@ -204,14 +209,23 @@ def execute(project: Project, command: list[str], name: str | None = None,
     }
     atomic_write(run_dir / RUN_FILE, json.dumps(record, indent=2) + "\n")
 
+    # The script imports log_metric from leafwright, whichever Python runs it: put this
+    # package's folder on its path (leafwright/__init__ and metrics need only the stdlib).
+    pkg_parent = str(Path(__file__).resolve().parent.parent)
+    pythonpath = os.pathsep.join(p for p in (pkg_parent, os.environ.get("PYTHONPATH", "")) if p)
     env = {**os.environ, RUN_DIR_ENV: str(run_dir), "LEAFWRIGHT_RUN_ID": run_dir.name,
-           "LEAFWRIGHT_RUN_NAME": name}
+           "LEAFWRIGHT_RUN_NAME": name, "PYTHONPATH": pythonpath}
     t0 = time.monotonic()
     exit_code: int
     try:
         with (run_dir / LOG_FILE).open("w", encoding="utf-8") as log:
             proc = subprocess.Popen(command, cwd=project.root, env=env, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, bufsize=1, errors="replace")
+                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    text=True, bufsize=1, errors="replace")
+            timer = threading.Timer(timeout, proc.kill) if timeout else None
+            if timer:
+                timer.daemon = True
+                timer.start()
             try:
                 assert proc.stdout is not None
                 for line in proc.stdout:
@@ -224,6 +238,9 @@ def execute(project: Project, command: list[str], name: str | None = None,
                 proc.terminate()
                 proc.wait()
                 exit_code = 130
+            finally:
+                if timer:
+                    timer.cancel()
     except FileNotFoundError:
         exit_code = 127
         (run_dir / LOG_FILE).write_text(f"command not found: {command[0]}\n", encoding="utf-8")

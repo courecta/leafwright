@@ -158,3 +158,141 @@ def find_value(src: TexSource, macro: str, value: str) -> list[int]:
     body = without_results(src.code, macro)
     pat = re.compile(rf"(?<![\d.]){re.escape(value)}(?![\d]|\.\d)")
     return sorted({src.line_of(m.start()) for m in pat.finditer(body)})
+
+
+# -- sentences and the claims that back them --------------------------------------------
+
+_CITE_FULL_RE = re.compile(r"\\[a-zA-Z]*cite[a-zA-Z]*\*?\s*((?:\[[^\]]*\]\s*){0,2})\{([^}]*)\}")
+_CITE_PAGE_RE = re.compile(r"\bpp?\.?\s*~?\s*(\d+)")
+# A new sentence span starts after these (a heading, an environment edge, a list item,
+# a finished table row).
+_SPAN_BREAK_RE = re.compile(r"^\s*\\(?:(?:sub)*section|paragraph|chapter|begin|end|item|caption|hline|toprule|midrule|bottomrule)\b"
+                            r"|\\\\\s*$")
+# Arguments that are names, not facts: labels, references, files, lengths, code.
+_NON_FACT_ARGS_RE = re.compile(
+    r"\\(?:label|ref|eqref|autoref|cref|Cref|pageref|url|input|include|includegraphics|texttt|"
+    r"vspace|hspace|setlength|href|bibliography|bibliographystyle)\*?\s*(?:\[[^\]]*\]\s*)*\{[^{}]*\}")
+_XREF_NUMBER_RE = re.compile(
+    r"\b(?:Table|Tab\.|Tables|Figure|Fig\.|Figures|Section|Sec\.|Sections|Eq\.|Eqs\.|Equation|Appendix|"
+    r"Chapter|Algorithm|Line|Step|Theorem|Lemma|Definition)\s*~?\s*\d+(?:\.\d+)*")
+# A number that a reader takes as a fact. Skips model names (GPT-2, T5) and signs.
+_FACT_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9.\-])\d+(?:[.,]\d+)*")
+_COMMAND_RE = re.compile(r"\\[A-Za-z]+\*?")
+# PDF text layers flatten exponents, 10^{4} -> "104" and 10^{-9} -> "10-9"; do the same,
+# so the sentence's number can be compared with the quote's.
+_EXPONENT_RE = re.compile(r"\^\s*\{\s*(-?\d+)\s*\}|\^\s*(-?\d+)")
+
+
+def _flatten_exponents(text: str) -> str:
+    return _EXPONENT_RE.sub(lambda m: m.group(1) or m.group(2), text)
+
+
+@dataclass
+class ClaimSpan:
+    """The text a `% claim:` marker vouches for: its line, plus the lines of the same
+    sentence above it (back to a blank line, another marker, or a heading)."""
+
+    file: Path
+    start: int  # 1-based, inclusive
+    end: int    # the marker's line
+    ids: list[str]
+    code: str   # comments blanked
+
+
+def claim_spans(src: TexSource) -> list[ClaimSpan]:
+    raw_lines, code_lines = src.raw_lines, src.code.split("\n")
+    spans = []
+    for i, raw in enumerate(raw_lines):
+        m = _CLAIM_RE.search(raw)
+        if not m:
+            continue
+        start = i
+        while start > 0:
+            prev_raw, prev_code = raw_lines[start - 1], code_lines[start - 1]
+            if not prev_code.strip() or _CLAIM_RE.search(prev_raw) or _SPAN_BREAK_RE.search(prev_code):
+                break
+            start -= 1
+        ids = [c.strip() for c in m.group(1).split(",")]
+        spans.append(ClaimSpan(src.path, start + 1, i + 1, ids, "\n".join(code_lines[start : i + 1])))
+    return spans
+
+
+def cites_in(code: str) -> list[tuple[str, int | None]]:
+    """(key, page or None) for every citation in code, page from [p.~7]-style arguments."""
+    out = []
+    for m in _CITE_FULL_RE.finditer(code):
+        pm = _CITE_PAGE_RE.search(m.group(1))
+        page = int(pm.group(1)) if pm else None
+        for key in m.group(2).split(","):
+            if key.strip() and key.strip() != "*":
+                out.append((key.strip(), page))
+    return out
+
+
+def fact_numbers(code: str, macro: str) -> list[str]:
+    """Numbers stated as facts: not citation pages, cross-references, labels or macros."""
+    text = without_results(code, macro)
+    text = _CITE_FULL_RE.sub(" ", text)
+    text = _NON_FACT_ARGS_RE.sub(" ", text)
+    text = _XREF_NUMBER_RE.sub(" ", text)
+    text = _COMMAND_RE.sub(" ", text)  # \times10 is "times" then 10, not a name
+    text = re.sub(r"(\d)\s+\^", r"\1^", text)
+    return _FACT_NUMBER_RE.findall(_flatten_exponents(text))
+
+
+# -- constants in experiment code ---------------------------------------------------------
+
+CODE_SUFFIXES = {".py", ".sh", ".R", ".r", ".jl", ".m", ".js", ".ts", ".yaml", ".yml", ".toml", ".json", ".cfg"}
+_CODE_CLAIM_RE = re.compile(r"(?:#|//|%|--)\s*claims?:\s*([A-Za-z0-9_.:/-]+(?:\s*,\s*[A-Za-z0-9_.:/-]+)*)")
+_CODE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?")
+
+
+@dataclass(frozen=True)
+class CodeClaim:
+    file: Path
+    line: int
+    ids: list[str]
+    numbers: list[str]
+
+
+def code_numbers(code: str) -> list[str]:
+    """Numbers as a paper would print them: 60 * 10**4 -> 60, 104 (like "60 × 104");
+    1.28e6 -> 1.28 (like "1.28 million"); 1_281_167 -> 1281167."""
+    code = re.sub(r"(?<=\d)_(?=\d)", "", code)
+    code = re.sub(r"(\d)\s*(?:\*\*|\^)\s*\(?\s*(-?\d+)\s*\)?", r"\1\2", code)
+    code = re.sub(r"(?<=\d)[eE][+-]?\d+", "", code)
+    return _CODE_NUMBER_RE.findall(code)
+
+
+def code_claims(code_dir: Path) -> list[CodeClaim]:
+    """Lines in code/ ending in `# claim: <id>`: constants taken from a paper."""
+    out = []
+    if not code_dir.is_dir():
+        return out
+    for path in sorted(code_dir.rglob("*")):
+        if path.suffix not in CODE_SUFFIXES or not path.is_file() or any(
+                part.startswith(".") or part == "__pycache__" for part in path.relative_to(code_dir).parts):
+            continue
+        for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+            m = _CODE_CLAIM_RE.search(line)
+            if m:
+                # Only the code counts, not comments before the marker ("# p.4, 60 x 10^4").
+                token = next(tok for tok in ("#", "//", "%", "--") if m.group(0).startswith(tok))
+                code = line[: line.find(token)] if token in line else line[: m.start()]
+                out.append(CodeClaim(path, n, [i.strip() for i in m.group(1).split(",")], code_numbers(code)))
+    return out
+
+
+def unclaimed_cited_facts(src: TexSource, spans: list[ClaimSpan], macro: str) -> list[tuple[int, list[str]]]:
+    """Lines outside any claim span that cite a source and state numbers: facts about a
+    paper with no quote behind them. Returns (line, numbers)."""
+    covered = {n for s in spans if s.file == src.path for n in range(s.start, s.end + 1)}
+    out = []
+    raw_lines = src.raw_lines
+    for n, code in enumerate(src.code.split("\n"), start=1):
+        if n in covered or LITERAL_OK in raw_lines[n - 1] or not _CITE_FULL_RE.search(code):
+            continue
+        nums = fact_numbers(code, macro)
+        if nums:
+            out.append((n, nums))
+    return out

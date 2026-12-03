@@ -76,6 +76,8 @@ def append_claim(path: Path, claim: Claim) -> None:
     if claim.source:
         entry["source"] = {"key": claim.source.key, "page": claim.source.page,
                            "quote": claim.source.quote}
+    if claim.result:
+        entry["result"] = dict(claim.result)
     block = yaml.safe_dump([entry], sort_keys=False, allow_unicode=True, width=100)
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
     if existing and not existing.endswith("\n"):

@@ -132,13 +132,13 @@ def test_tables_without_the_macro_are_left_alone(project):
     assert run_checks(project) == []
 
 
-def test_number_copied_from_a_run_is_a_warning(project):
+def test_number_copied_from_a_run_is_an_error(project):
     train(project, fmt=None)  # display "29.134"
     write_results_tex(project)
     write_paper(project, r"We reach 29.134 BLEU, i.e. \result{base}{bleu}.")
     f = run_checks(project)
     assert rules(f) == ["number-from-macro"]
-    assert f[0].level == "warning" and "\\result{base}{bleu}" in f[0].fix
+    assert f[0].level == "error" and "\\result{base}{bleu}" in f[0].fix
 
 
 def test_result_claim_must_use_the_macro_on_its_line(project):
@@ -146,7 +146,7 @@ def test_result_claim_must_use_the_macro_on_its_line(project):
     write_results_tex(project)
     write_claims(project, "- id: our-bleu\n  result: {run: base, metric: bleu}\n")
     write_paper(project, "We reach 29.1 BLEU. % claim: our-bleu")
-    assert rules(run_checks(project), "error") == ["number-from-macro"]
+    assert "number-from-macro" in rules(run_checks(project), "error")
     write_paper(project, r"We reach \result{base}{bleu} BLEU. % claim: our-bleu")
     assert run_checks(project) == []
 
@@ -166,7 +166,7 @@ def test_results_made_with_old_code_are_flagged(project):
     with (project.root / "code" / "train.py").open("a") as f:
         f.write("# changed\n")
     f = run_checks(project)
-    assert rules(f) == ["results-fresh"] and f[0].level == "warning"
+    assert rules(f) == ["results-fresh"] and f[0].level == "error"
     # Pinning says the old run is intended.
     project.config.setdefault("results", {})["pins"] = {"base": current_runs(project)["base"].id}
     write_results_tex(project)
@@ -253,3 +253,12 @@ def test_cli_run_and_results(project, capsys):
 def test_cli_run_passes_the_exit_code_through(project):
     (project.root / "code" / "train.py").write_text(TRAIN.format(bleu=1.0, fmt=None, exit=4))
     assert main(["run", "-q", "--project", str(project.root), "--", sys.executable, "code/train.py"]) == 4
+
+
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="needs a Python without leafwright installed")
+def test_log_metric_works_under_any_python(project, monkeypatch):
+    """`run -- python3 train.py` must work even when that Python never installed leafwright."""
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    (project.root / "code" / "train.py").write_text(TRAIN.format(bleu=1.5, fmt=None, exit=0))
+    run = execute(project, ["/usr/bin/python3", "-s", "code/train.py"], name="sys", echo=False)
+    assert run.exit_code == 0 and run.display("bleu") == "1.5", (run.dir / "log.txt").read_text()

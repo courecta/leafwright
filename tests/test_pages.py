@@ -60,3 +60,24 @@ def test_search_returns_page_and_snippet():
     hits = search("warmup_steps = 4000", {7: PAGE_7, 8: PAGE_8})
     assert [h[0] for h in hits] == [7]
     assert "4000" in hits[0][1]
+
+
+def test_search_ignores_spacing_and_latex_notation_but_shows_the_real_text():
+    page = {5: "The dimensionality is dmodel = 512, and we employ h = 8 heads. We used\nwarmup_steps = 4000."}
+    assert search("d_{model}=512", page)[0][0] == 5
+    assert search("$h=8$", page)[0][0] == 5
+    (hit,) = search("warmup_steps = 4000", page)
+    assert "warmup_steps = 4000" in hit[1]  # snippet is the page's own text, to quote from
+
+
+def test_page_image(tmp_path):
+    mu = __import__("pytest").importorskip("pymupdf")
+    pdf = tmp_path / "x.pdf"
+    doc = mu.open()
+    doc.new_page().insert_text((72, 72), "Table 3: base 6 512 2048")
+    doc.save(pdf)
+    from leafwright.pages import render_page
+
+    png = render_page(pdf, 1)
+    assert png and png.startswith(b"\x89PNG")
+    assert render_page(pdf, 2) is None

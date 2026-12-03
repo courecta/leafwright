@@ -12,8 +12,21 @@ from pathlib import Path
 from . import LeafwrightError
 from .build import measure, output_pdf, page_limit, stale_sources
 from .claims import Claim, load_claims
-from .latex import find_value, hand_typed_table_numbers, load_sources, result_refs, scan
-from .pages import MIN_QUOTE_CHARS, QUOTE_THRESHOLD, locate, quote_length, quote_score
+from .latex import (
+    LITERAL_OK,
+    Located,
+    code_claims,
+    cites_in,
+    claim_spans,
+    fact_numbers,
+    find_value,
+    hand_typed_table_numbers,
+    load_sources,
+    result_refs,
+    scan,
+    unclaimed_cited_facts,
+)
+from .pages import MIN_QUOTE_CHARS, QUOTE_THRESHOLD, locate, quote_has_number, quote_length, quote_score
 from .project import CONFIG_NAME, Project
 from .refs import RefStore
 from .runs import (
@@ -168,7 +181,7 @@ def check_markers(project: Project, claims: list[Claim], markers) -> list[Findin
     marked = {m.value for m in markers}
     for m in markers:
         if m.value not in seen:
-            out.append(Finding("claim-marked", WARNING, f"`% claim: {m.value}` has no entry in claims.yaml",
+            out.append(Finding("claim-marked", ERROR, f"`% claim: {m.value}` has no entry in claims.yaml",
                                _rel(project, m.file), m.line, "leafwright claim add " + m.value + " ..."))
     for cid in seen:
         if cid not in marked:
@@ -216,7 +229,7 @@ def check_results(project: Project, claims: list[Claim], markers, sources) -> li
                                f"`{lit.text}` is typed by hand in a results table",
                                _rel(project, lit.file), lit.line,
                                f"use \\{macro}{{<run>}}{{<metric>}}; if the number is from another paper, "
-                               "cite it on the row or mark the row `% claim:`"))
+                               "record it with claim add and mark the row `% claim:`"))
 
     # A number copied out of a run instead of using the macro goes stale silently.
     for name, run in current.items():
@@ -226,7 +239,7 @@ def check_results(project: Project, claims: list[Claim], markers, sources) -> li
                 continue  # too common to mean anything
             for src in sources:
                 for line in find_value(src, macro, value):
-                    out.append(Finding("number-from-macro", WARNING,
+                    out.append(Finding("number-from-macro", ERROR,
                                        f"`{value}` looks copied from run `{name}`; it won't update if the run does",
                                        _rel(project, src.path), line, f"use \\{macro}{{{name}}}{{{metric}}}"))
 
@@ -261,11 +274,83 @@ def check_results(project: Project, claims: list[Claim], markers, sources) -> li
     for name in sorted(used & set(current) - pinned):
         run = current[name]
         if run.code_fingerprint and run.code_fingerprint != now:
-            out.append(Finding("results-fresh", WARNING,
+            out.append(Finding("results-fresh", ERROR,
                                f"run `{name}` ({run.id}) was made with different code than code/ holds now",
                                _rel(project, run.dir / "run.json"),
                                fix=f"rerun it: leafwright run --name {name} -- {' '.join(run.command)}"
                                    f" (or pin it in {CONFIG_NAME} if the old result is intended)"))
+    return out
+
+
+def check_sentences(project: Project, claims: list[Claim], sources) -> list[Finding]:
+    """Each claimed sentence says what its evidence says: it cites the claim's source on
+    the claim's page, and every number in it appears in one of its claims' quotes.
+    A cited sentence stating numbers with no claim at all is flagged too."""
+    try:
+        macro = macro_name(project)
+    except LeafwrightError:
+        return []  # reported by check_results
+    by_id = {c.id: c for c in claims}
+    out: list[Finding] = []
+    for src in sources:
+        spans = claim_spans(src)
+        for span in spans:
+            where = _rel(project, span.file)
+            known = [by_id[i] for i in span.ids if i in by_id]
+            if not known:
+                continue  # unknown ids: reported by check_markers
+            source_claims = [c for c in known if c.source]
+            if LITERAL_OK not in src.raw_lines[span.end - 1]:
+                quotes = [c.source.quote for c in source_claims]
+                for num in dict.fromkeys(fact_numbers(span.code, macro)):
+                    if not any(quote_has_number(num, q) for q in quotes):
+                        ids = ", ".join(c.id for c in source_claims) or "none about a source"
+                        out.append(Finding(
+                            "sentence-matches-claim", ERROR,
+                            f"`{num}` in this sentence isn't in the quote of its claims ({ids})",
+                            where, span.end,
+                            "quote the words that contain the number (claim add), or correct the number; "
+                            "if it isn't from a source, end the line with `% leafwright: literal`"))
+            cites = cites_in(span.code)
+            for c in source_claims:
+                pages = [p for k, p in cites if k == c.source.key]
+                if not pages:
+                    out.append(Finding("cite-matches-claim", ERROR,
+                                       f"claim `{c.id}` quotes {c.source.key}, but this sentence doesn't cite it",
+                                       where, span.end, f"add \\cite[p.~{c.source.page}]{{{c.source.key}}}"))
+                elif all(p is not None and p != c.source.page for p in pages):
+                    out.append(Finding("cite-matches-claim", ERROR,
+                                       f"the sentence cites {c.source.key} at p.{pages[0]}, but claim `{c.id}`'s "
+                                       f"quote is on p.{c.source.page}",
+                                       where, span.end, f"cite p.~{c.source.page}"))
+        for line, nums in unclaimed_cited_facts(src, spans, macro):
+            out.append(Finding("fact-unmarked", ERROR,
+                               f"this line cites a source and states {', '.join(nums)}, but has no `% claim:`",
+                               _rel(project, src.path), line,
+                               "find the words in the source (ref find), claim add with the quote, and end the "
+                               "line with `% claim: <id>`; a number that isn't from the source: `% leafwright: literal`"))
+    return out
+
+
+def check_code_claims(project: Project, claims: list[Claim], code_claims) -> list[Finding]:
+    """A constant in code/ taken from a paper (`# claim: <id>` on its line) must match the
+    claim's quote, like a sentence does."""
+    by_id = {c.id: c for c in claims}
+    out = []
+    for cc in code_claims:
+        where = _rel(project, cc.file)
+        if not any(i in by_id for i in cc.ids):
+            continue  # unknown ids: reported by check_markers
+        source_claims = [by_id[i] for i in cc.ids if i in by_id and by_id[i].source]
+        quotes = [c.source.quote for c in source_claims]
+        for num in dict.fromkeys(cc.numbers):
+            if not any(quote_has_number(num, q) for q in quotes):
+                ids = ", ".join(c.id for c in source_claims) or "none about a source"
+                out.append(Finding("code-matches-claim", ERROR,
+                                   f"`{num}` on this line isn't in the quote of its claims ({ids})",
+                                   where, cc.line,
+                                   "write the constant as the paper prints it (60 * 10**4 for 60x10^4, "
+                                   "1.28e6 for 1.28 million), or correct it"))
     return out
 
 
@@ -298,6 +383,8 @@ def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]
     generated = {results_tex_path(project)}
     sources = load_sources(project.paper_dir, exclude=generated)
     cites, markers = scan(project.paper_dir, exclude=generated)
+    in_code = code_claims(project.root / "code")
+    code_markers = [Located(i, cc.file, cc.line) for cc in in_code for i in cc.ids]
     findings: list[Finding] = []
     findings += check_cites(project, store, cites)
     try:
@@ -307,7 +394,9 @@ def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]
         claims = []
     findings += check_quotes(project, store, claims)
     findings += check_bib(project, store)
-    findings += check_markers(project, claims, markers)
+    findings += check_markers(project, claims, markers + code_markers)
     findings += check_results(project, claims, markers, sources)
+    findings += check_sentences(project, claims, sources)
+    findings += check_code_claims(project, claims, in_code)
     findings += check_pages(project)
     return sorted(findings, key=lambda f: (f.level != ERROR, f.file or "", f.line or 0))

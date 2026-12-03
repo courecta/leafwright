@@ -1,0 +1,178 @@
+"""`leafwright mcp`: the same operations as the CLI, served to agents over MCP (stdio).
+
+Register with Claude Code (or let `leafwright init` write .mcp.json):
+
+    claude mcp add leafwright -- leafwright mcp
+
+Differences from the CLI, on purpose:
+- claim_add has no `force`: an agent cannot record a quote leafwright couldn't verify.
+- ref_page also returns the page as an image when PyMuPDF or pdftoppm is available,
+  because figures and tables only survive as pictures.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import os
+from pathlib import Path
+
+from . import LeafwrightError, __version__, api
+from .pages import render_page
+from .project import find_project
+
+INSTRUCTIONS = """\
+leafwright keeps a research paper tied to its evidence. Work in a leafwright project
+(leafwright.toml at its root; call `init` if there is none).
+
+Rules:
+- Cite only sources in the project: find them with ref_search, add them with ref_add.
+- Never state a fact about a paper from memory. Find it with ref_find, read the page with
+  ref_page (look at the image for figures and tables), then record it with claim_add,
+  copying the quote exactly from that page, enough to contain every number you will
+  state. Write the sentence with \\cite[p.~N]{key} and end its line with
+  `% claim: <id>` (several: `% claim: a, b`). check rejects a claimed sentence whose
+  numbers aren't in its quotes, and a cited sentence with numbers but no claim.
+- Run every experiment through `run`, logging numbers with leafwright.log_metric in the
+  script. In the paper write numbers only as \\result{<run>}{<metric>}; never type them.
+- Never edit generated files: paper/refs.bib, paper/results.tex, results/*/run.json.
+- You are done only when `check` reports no errors. Read each finding's `fix`.
+"""
+
+
+def _wrap(fn):
+    """Turn LeafwrightError into a ToolError, whose message the model gets to read."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except LeafwrightError as e:
+            raise ToolError(str(e)) from e
+
+    return inner
+
+
+def create_server(root: str | Path | None = None):
+    """An MCPServer bound to the project at (or above) root, default the cwd."""
+    from mcp.server.mcpserver import Image, MCPServer
+    from mcp_types import ToolAnnotations
+
+    base = Path(root or os.environ.get("LEAFWRIGHT_PROJECT") or os.getcwd()).expanduser().resolve()
+    server = MCPServer("leafwright", instructions=INSTRUCTIONS, version=__version__)
+    read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+    def project():
+        # Looked up on every call, so `init` mid-session and config edits take effect.
+        return find_project(base)
+
+    def tool(annotations=None, structured=None):
+        def register(fn):
+            server.tool(annotations=annotations, structured_output=structured)(_wrap(fn))
+            return fn
+        return register
+
+    @tool()
+    def init(overleaf_project_id: str = "") -> dict:
+        """Create the leafwright project layout in the server's folder (safe to repeat)."""
+        return api.init(base, overleaf=overleaf_project_id)
+
+    @tool(ToolAnnotations(read_only_hint=True, open_world_hint=True))
+    def ref_search(query: str, limit: int = 8) -> list[dict]:
+        """Search arXiv. Plain words search everything; arXiv syntax (ti:, au:, cat:) works too.
+        Returns arxiv_id, the key ref_add would use, title, year, authors and abstract."""
+        return api.ref_search(query, limit=limit)
+
+    @tool()
+    def ref_add(ref: str, key: str = "") -> dict:
+        """Add a source by arXiv id or URL: downloads the PDF, indexes its pages, updates
+        refs.bib. Idempotent. Returns its key; cite it as \\cite{key}."""
+        return api.ref_add(project(), ref, key=key or None)
+
+    @tool(read_only)
+    def ref_list() -> list[dict]:
+        """List the project's sources with their keys and titles."""
+        return api.ref_list(project())
+
+    @tool(ToolAnnotations(destructive_hint=True, open_world_hint=False))
+    def ref_remove(ref: str, keep_files: bool = False) -> dict:
+        """Remove a source by key or arXiv id."""
+        return api.ref_remove(project(), ref, keep_files=keep_files)
+
+    @tool()
+    def ref_sync(force: bool = False) -> list[dict]:
+        """Fetch any missing PDFs or page text and regenerate refs.bib."""
+        return api.ref_sync(project(), force=force)
+
+    @tool(read_only)
+    def ref_find(text: str, key: str = "", limit: int = 20) -> list[dict]:
+        """Find exact words in the sources' page text (case and spacing don't matter).
+        Returns key, page and a snippet for each hit. Use it before ref_page."""
+        return api.ref_find(project(), text, key=key or None, limit=limit)
+
+    @tool(read_only, structured=False)
+    def ref_page(key: str, page: int, image: bool = True) -> list:
+        """One page of a source: its text (copy quotes from here) and, when available, an
+        image of the page (read figures, tables and equations from the image).
+        Pages are PDF pages counting from 1, as ref_find reports them."""
+        proj = project()
+        data = api.ref_page(proj, key, page)
+        out: list = [json.dumps(data, ensure_ascii=False)]
+        if image:
+            png = render_page(proj.root / data["pdf"], page)
+            if png:
+                out.append(Image(data=png, format="png"))
+            else:
+                out.append(f"(no page image: install PyMuPDF; or open {data['pdf']} at page {page})")
+        return out
+
+    @tool()
+    def claim_add(id: str, text: str = "", key: str = "", page: int = 0, quote: str = "",
+                  run: str = "", metric: str = "") -> dict:
+        """Record a claim and its evidence, verified on the spot.
+
+        About a paper: key, page and quote (copied exactly from ref_page; numbers must
+        match). About our results: run and metric. Returns the LaTeX to write; end the
+        sentence's line with `% claim: <id>`."""
+        return api.claim_add(project(), id, text=text, key=key or None, page=page or None,
+                             quote=quote or None, run=run or None, metric=metric or None)
+
+    @tool(read_only)
+    def claim_list() -> list[dict]:
+        """List recorded claims and their evidence."""
+        return api.claim_list(project())
+
+    @tool()
+    def run(command: list[str], name: str = "", timeout_s: float = 600) -> dict:
+        """Run an experiment from the project root, e.g. ["python", "code/train.py"].
+        The script logs numbers with leafwright.log_metric(name, value). Returns metrics
+        and the \\result macros to cite them. Killed after timeout_s; start longer runs
+        from a shell with `leafwright run --name NAME -- <command>`."""
+        return api.run(project(), command, name=name or None, timeout=timeout_s or None)
+
+    @tool(read_only)
+    def results(all_runs: bool = False) -> list[dict]:
+        """Current results by run name (what \\result prints), or every run with all_runs."""
+        return api.results(project(), all_runs=all_runs)
+
+    @tool()
+    def build() -> dict:
+        """Compile the paper (latexmk or tectonic) and count main-text pages against the limit."""
+        return api.build(project())
+
+    @tool(read_only)
+    def check() -> dict:
+        """Check the paper against its evidence: citations, quotes, results, page budget.
+        ok is true when there are no errors; each finding says where and how to fix it."""
+        return api.check(project())
+
+    return server
+
+
+def serve(root: str | Path | None = None) -> None:
+    try:
+        create_server(root)
+    except ImportError as e:  # pragma: no cover
+        raise LeafwrightError(f"the MCP server needs the `mcp` package: pip install 'mcp>=2' ({e})") from e
+    create_server(root).run("stdio")

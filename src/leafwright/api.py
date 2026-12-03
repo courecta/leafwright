@@ -1,0 +1,208 @@
+"""Every leafwright operation as a function returning plain data.
+
+The CLI formats these for people; the MCP server hands them to agents. Errors are
+LeafwrightError with a message meant to be read and acted on. Nothing here prints.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import LeafwrightError
+from .arxiv import Http, arxiv_search, make_key
+from .check import ERROR, run_checks, verify_quote
+from .claims import Claim, Source, append_claim, load_claims
+from .pages import QUOTE_THRESHOLD, search
+from .project import Project, init_project
+from .refs import RefStore
+from .runs import LOG_FILE, current_runs, execute, list_runs, macro_name, write_results_tex
+
+
+def init(root: Path, overleaf: str = "") -> dict:
+    project, created = init_project(root, overleaf=overleaf)
+    return {"root": str(project.root), "created": created}
+
+
+# -- sources -------------------------------------------------------------------------
+
+
+def ref_search(query: str, limit: int = 8, abstract_chars: int = 400) -> list[dict]:
+    return [{"arxiv_id": m.arxiv_id, "key": make_key(m), "title": m.title, "year": m.year,
+             "authors": m.authors[:5], "abstract": m.abstract[:abstract_chars]}
+            for m in arxiv_search(Http(), query, limit=limit)]
+
+
+def ref_add(project: Project, ref: str, key: str | None = None) -> dict:
+    return RefStore(project).add(ref, key=key).to_dict()
+
+
+def ref_list(project: Project) -> list[dict]:
+    store = RefStore(project)
+    rows = []
+    for ref in store.refs():
+        meta = store.meta(ref.key) or {}
+        rows.append({
+            "key": ref.key, "url": ref.url, "title": meta.get("title", ""), "year": meta.get("year", ""),
+            "pdf": project.rel(store.pdf_path(ref.key)) if store.pdf_path(ref.key).exists() else None,
+            "pages_txt": store.pages_path(ref.key).exists(),
+        })
+    return rows
+
+
+def ref_remove(project: Project, ref: str, keep_files: bool = False) -> dict:
+    return RefStore(project).remove(ref, keep_files=keep_files).to_dict()
+
+
+def ref_sync(project: Project, force: bool = False) -> list[dict]:
+    return [r.to_dict() for r in RefStore(project).sync(force=force)]
+
+
+def ref_find(project: Project, text: str, key: str | None = None, limit: int = 20) -> list[dict]:
+    store = RefStore(project)
+    if key and store.find(key) is None:
+        raise LeafwrightError(f"`{key}` is not in refs/refs.txt")
+    keys = [key] if key else [r.key for r in store.refs()]
+    rows: list[dict] = []
+    for k in keys:
+        if not store.pages_path(k).exists():
+            continue
+        for page, snippet in search(text, store.pages(k)):
+            rows.append({"key": k, "page": page, "snippet": snippet})
+            if len(rows) >= limit:
+                return rows
+    return rows
+
+
+def ref_page(project: Project, key: str, page: int) -> dict:
+    store = RefStore(project)
+    pages = store.pages(key)
+    if page not in pages:
+        raise LeafwrightError(f"{key} has pages 1-{max(pages, default=0)}, not page {page}")
+    return {"key": key, "page": page, "pages": len(pages),
+            "pdf": project.rel(store.pdf_path(key)), "text": pages[page]}
+
+
+def ref_page_image(project: Project, key: str, page: int) -> str:
+    """Render one page to .build/pages/<key>-p<page>.png; return its path."""
+    from .build import build_dir
+    from .fsutil import atomic_write
+    from .pages import render_page
+
+    data = ref_page(project, key, page)
+    png = render_page(project.root / data["pdf"], page)
+    if png is None:
+        raise LeafwrightError("can't render pages here: install PyMuPDF (pip install pymupdf) or poppler's "
+                              f"pdftoppm, or open {data['pdf']} at page {page} yourself")
+    out = build_dir(project) / "pages" / f"{key}-p{page}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(out, png)
+    return project.rel(out)
+
+
+# -- claims ----------------------------------------------------------------------------
+
+
+def claim_add(project: Project, id: str, text: str = "", key: str | None = None,
+              page: int | None = None, quote: str | None = None, run: str | None = None,
+              metric: str | None = None, force: bool = False) -> dict:
+    """A source claim (key, page, quote) or a result claim (run, metric), verified first."""
+    is_source = any(v is not None for v in (key, page, quote))
+    is_result = any(v is not None for v in (run, metric))
+    if is_source == is_result:
+        raise LeafwrightError("give either key, page and quote (a claim about a source) "
+                              "or run and metric (a claim about our results)")
+    if any(c.id == id for c in load_claims(project.claims_path)):
+        raise LeafwrightError(f"claim `{id}` already exists in {project.rel(project.claims_path)}")
+    out: dict = {"id": id}
+
+    if is_source:
+        if key is None or page is None or not quote:
+            raise LeafwrightError("a source claim needs key, page and quote")
+        store = RefStore(project)
+        if store.find(key) is None:
+            raise LeafwrightError(f"`{key}` is not in refs/refs.txt; add it first (ref add)")
+        v = verify_quote(store, key, page, quote)
+        if not v.ok and not force:
+            hint = "" if (v.problem or v.numbers_differ or v.best_score >= QUOTE_THRESHOLD) else \
+                f". Copy the quote from the page text (ref page {key} <n>)"
+            raise LeafwrightError(v.explain(key, page) + hint)
+        claim = Claim(id=id, text=text, source=Source(key, page, quote))
+        out.update(key=key, page=page, match=round(v.score, 3), forced=not v.ok,
+                   latex=f"\\cite[p.~{page}]{{{key}}} % claim: {id}")
+    else:
+        if not run or not metric:
+            raise LeafwrightError("a result claim needs run and metric")
+        current = current_runs(project)
+        if run not in current:
+            raise LeafwrightError(f"no successful run named `{run}` (runs: {', '.join(sorted(current)) or 'none yet'})")
+        if metric not in current[run].metrics:
+            raise LeafwrightError(f"run `{run}` has no metric `{metric}` "
+                                  f"(it has: {', '.join(sorted(current[run].metrics))})")
+        claim = Claim(id=id, text=text, result={"run": run, "metric": metric})
+        out.update(run=run, metric=metric, value=current[run].display(metric),
+                   latex=f"\\{macro_name(project)}{{{run}}}{{{metric}}} % claim: {id}")
+    append_claim(project.claims_path, claim)
+    return out
+
+
+def claim_list(project: Project) -> list[dict]:
+    rows = []
+    for c in load_claims(project.claims_path):
+        row: dict = {"id": c.id, "text": c.text}
+        if c.source:
+            row.update(key=c.source.key, page=c.source.page, quote=c.source.quote)
+        if c.result:
+            row.update(result=c.result)
+        rows.append(row)
+    return rows
+
+
+# -- results ---------------------------------------------------------------------------
+
+
+def run(project: Project, command: list[str], name: str | None = None, echo: bool = False,
+        timeout: float | None = None, log_lines: int = 40) -> dict:
+    r = execute(project, command, name=name, echo=echo, timeout=timeout)
+    path = write_results_tex(project)
+    macro = macro_name(project)
+    log = (r.dir / LOG_FILE).read_text(encoding="utf-8", errors="replace").splitlines()
+    out = {
+        "id": r.id, "name": r.name, "exit_code": r.exit_code, "timed_out": r.exit_code == -9 and bool(timeout),
+        "metrics": {m: r.display(m) for m in sorted(r.metrics)},
+        "latex": {m: f"\\{macro}{{{r.name}}}{{{m}}}" for m in sorted(r.metrics)},
+        "log_tail": "\n".join(log[-log_lines:]), "log": project.rel(r.dir / LOG_FILE),
+        "results_tex": project.rel(path),
+    }
+    if r.exit_code == 0 and not r.metrics:
+        out["note"] = ("no metrics were logged, so the paper can't cite this run; "
+                       "call leafwright.log_metric(name, value) in the script")
+    return out
+
+
+def results(project: Project, all_runs: bool = False) -> list[dict]:
+    write_results_tex(project)
+    current = current_runs(project)
+    if all_runs:
+        return [{"id": r.id, "name": r.name, "exit_code": r.exit_code, "metrics": len(r.metrics),
+                 "current": getattr(current.get(r.name), "id", None) == r.id} for r in list_runs(project)]
+    return [{"name": n, "run": r.id, "metrics": {m: r.display(m) for m in sorted(r.metrics)}}
+            for n, r in sorted(current.items())]
+
+
+# -- paper ------------------------------------------------------------------------------
+
+
+def build(project: Project) -> dict:
+    from .build import build as _build
+
+    r = _build(project)
+    return {"ok": r.ok, "pdf": project.rel(r.pdf) if r.pdf else None, "pages": r.pages,
+            "main_pages": r.main_pages, "page_limit": r.page_limit, "over_limit": r.over_limit,
+            "warnings": r.warnings, **({} if r.ok else {"log_tail": r.log_tail})}
+
+
+def check(project: Project) -> dict:
+    findings = run_checks(project)
+    errors = sum(f.level == ERROR for f in findings)
+    return {"ok": errors == 0, "errors": errors, "warnings": len(findings) - errors,
+            "findings": [f.to_dict() for f in findings]}

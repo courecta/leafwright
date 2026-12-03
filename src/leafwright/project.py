@@ -130,7 +130,8 @@ def find_project(start: str | Path | None = None) -> Project:
         if (candidate / CONFIG_NAME).is_file():
             return load_project(candidate)
     raise LeafwrightError(
-        f"no {CONFIG_NAME} found in {here} or its parents; run `leafwright init` first"
+        f"no {CONFIG_NAME} found in {here} or its parents; run `leafwright init` "
+        "(or the init tool) first"
     )
 
 
@@ -153,6 +154,12 @@ def init_project(root: Path, overleaf: str = "") -> tuple[Project, list[str]]:
     for d in ("code", "results"):
         write(f"{d}/.gitkeep", "")
     write(".gitignore", ".build/\n__pycache__/\n")
+
+    from .agentdocs import AGENTS_MD, CLAUDE_MD, mcp_json
+
+    write("AGENTS.md", AGENTS_MD)
+    write("CLAUDE.md", CLAUDE_MD)  # Claude Code reads CLAUDE.md; it imports AGENTS.md
+    write(".mcp.json", mcp_json())  # offers the leafwright MCP server to Claude Code
 
     project = load_project(root)
     if not project.bib_path.exists():

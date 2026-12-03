@@ -8,14 +8,8 @@ import logging
 import sys
 from pathlib import Path
 
-from . import LeafwrightError, __version__
-from .arxiv import Http, arxiv_search, make_key
-from .check import ERROR, run_checks, verify_quote
-from .claims import Claim, Source, append_claim, load_claims
-from .pages import QUOTE_THRESHOLD, search
-from .project import find_project, init_project
-from .refs import RefStore
-from .runs import current_runs, execute, list_runs, write_results_tex
+from . import LeafwrightError, __version__, api
+from .project import find_project
 
 log = logging.getLogger("leafwright")
 
@@ -24,205 +18,178 @@ def _out(data, as_json: bool, text: str) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False) if as_json else text)
 
 
+def _project(args):
+    return find_project(args.project)
+
+
 # -- commands -------------------------------------------------------------------
 
 
 def cmd_init(args) -> int:
-    project, created = init_project(Path(args.dir), overleaf=args.overleaf or "")
-    for rel in created:
+    r = api.init(Path(args.dir), overleaf=args.overleaf or "")
+    for rel in r["created"]:
         print(f"created {rel}")
-    if not created:
-        print(f"{project.root} is already a leafwright project")
+    if not r["created"]:
+        print(f"{r['root']} is already a leafwright project")
     return 0
 
 
 def cmd_ref_add(args) -> int:
-    store = RefStore(find_project(args.project))
+    project = _project(args)
     if args.key and len(args.refs) > 1:
         raise LeafwrightError("--key works with one source at a time")
     failed = 0
     for ref in args.refs:
         try:
-            r = store.add(ref, key=args.key)
+            r = api.ref_add(project, ref, key=args.key)
         except LeafwrightError as e:
             print(f"error  {ref}: {e}", file=sys.stderr)
             failed += 1
             continue
-        pages = f", {r.pages} pages" if r.pages else ""
-        print(f"{r.status:8} {r.key}  {r.pdf}{pages}")
-        for note in r.notes:
+        pages = f", {r['pages']} pages" if r.get("pages") else ""
+        print(f"{r['status']:8} {r['key']}  {r.get('pdf', '')}{pages}")
+        for note in r.get("notes", []):
             print(f"         note: {note}")
     return 1 if failed else 0
 
 
 def cmd_ref_list(args) -> int:
-    store = RefStore(find_project(args.project))
-    rows = []
-    for ref in store.refs():
-        meta = store.meta(ref.key) or {}
-        rows.append({
-            "key": ref.key, "url": ref.url, "title": meta.get("title", ""),
-            "year": meta.get("year", ""), "pdf": store.pdf_path(ref.key).exists(),
-            "pages_txt": store.pages_path(ref.key).exists(),
-        })
+    rows = api.ref_list(_project(args))
     lines = [f"{'ok ' if r['pdf'] else '-- '}{r['key']:32} {r['title'][:70]}" for r in rows]
     _out(rows, args.json, "\n".join(lines) if lines else "no sources yet; add one with `leafwright ref add`")
     return 0
 
 
 def cmd_ref_remove(args) -> int:
-    r = RefStore(find_project(args.project)).remove(args.ref, keep_files=args.keep_files)
-    print(f"removed {r.key}")
+    r = api.ref_remove(_project(args), args.ref, keep_files=args.keep_files)
+    print(f"removed {r['key']}")
     return 0
 
 
 def cmd_ref_sync(args) -> int:
-    results = RefStore(find_project(args.project)).sync(force=args.force)
+    results = api.ref_sync(_project(args), force=args.force)
     for r in results:
-        print(f"{r.status:8} {r.key}")
-        for note in r.notes:
+        print(f"{r['status']:8} {r['key']}")
+        for note in r.get("notes", []):
             print(f"         note: {note}")
     print("refs.bib regenerated")
-    return 1 if any(r.status == "error" for r in results) else 0
+    return 1 if any(r["status"] == "error" for r in results) else 0
 
 
 def cmd_ref_search(args) -> int:
-    hits = arxiv_search(Http(), args.query, limit=args.limit)
-    rows = [{"arxiv_id": m.arxiv_id, "key": make_key(m), "title": m.title, "year": m.year,
-             "authors": m.authors[:5], "abstract": m.abstract[:400]} for m in hits]
+    rows = api.ref_search(args.query, limit=args.limit)
     text = "\n".join(f"{r['arxiv_id']:12} {r['year']}  {r['title']}" for r in rows) or "no results"
     _out(rows, args.json, text)
     return 0
 
 
 def cmd_ref_find(args) -> int:
-    store = RefStore(find_project(args.project))
-    keys = [args.key] if args.key else [r.key for r in store.refs()]
-    rows = []
-    for key in keys:
-        if not store.pages_path(key).exists():
-            continue
-        for page, snippet in search(args.text, store.pages(key)):
-            rows.append({"key": key, "page": page, "snippet": snippet})
-            if len(rows) >= args.limit:
-                break
-        if len(rows) >= args.limit:
-            break
+    rows = api.ref_find(_project(args), args.text, key=args.key, limit=args.limit)
     text = "\n".join(f"{r['key']} p.{r['page']}: {r['snippet']}" for r in rows) or "not found"
     _out(rows, args.json, text)
     return 0 if rows else 1
 
 
 def cmd_ref_page(args) -> int:
-    store = RefStore(find_project(args.project))
-    pages = store.pages(args.key)
-    if args.page not in pages:
-        raise LeafwrightError(f"{args.key} has pages 1-{max(pages, default=0)}")
-    pdf = store.project.rel(store.pdf_path(args.key))
-    _out({"key": args.key, "page": args.page, "pdf": pdf, "text": pages[args.page]}, args.json,
-         f"--- {args.key} page {args.page} of {len(pages)} ({pdf}) ---\n{pages[args.page]}")
+    project = _project(args)
+    r = api.ref_page(project, args.key, args.page)
+    if args.image:
+        r["image"] = api.ref_page_image(project, args.key, args.page)
+    text = f"--- {r['key']} page {r['page']} of {r['pages']} ({r['pdf']}) ---\n{r['text']}"
+    if args.image:  # last, so it survives `| tail`
+        text += f"\n--- page image: {r['image']} ---"
+    _out(r, args.json, text)
     return 0
 
 
 def cmd_claim_add(args) -> int:
-    project = find_project(args.project)
-    store = RefStore(project)
-    if any(c.id == args.id for c in load_claims(project.claims_path)):
-        raise LeafwrightError(f"claim `{args.id}` already exists in {project.rel(project.claims_path)}")
-    if store.find(args.key) is None:
-        raise LeafwrightError(f"`{args.key}` is not in refs/refs.txt; add it with `leafwright ref add`")
-    v = verify_quote(store, args.key, args.page, args.quote)
-    if not v.ok and not args.force:
-        hint = "" if (v.problem or v.numbers_differ or v.best_score >= QUOTE_THRESHOLD) else \
-            f". Copy it from `leafwright ref page {args.key} <n>`, or pass --force"
-        raise LeafwrightError(v.explain(args.key, args.page) + hint)
-    append_claim(project.claims_path, Claim(id=args.id, text=args.text or "",
-                                            source=Source(args.key, args.page, args.quote)))
-    print(f"added claim {args.id} ({args.key} p.{args.page}, match {v.score:.0%})")
-    print(f"mark the sentence in the paper with:  % claim: {args.id}")
+    r = api.claim_add(_project(args), args.id, text=args.text or "", key=args.key, page=args.page,
+                      quote=args.quote, run=args.run, metric=args.metric, force=args.force)
+    if "key" in r:
+        print(f"added claim {r['id']} ({r['key']} p.{r['page']}, match {r['match']:.0%})")
+    else:
+        print(f"added claim {r['id']} (run {r['run']}, {r['metric']} = {r['value']})")
+    print(f"in the paper:  {r['latex']}")
     return 0
 
 
 def cmd_claim_list(args) -> int:
-    claims = load_claims(find_project(args.project).claims_path)
-    rows = [{"id": c.id, "text": c.text,
-             **({"key": c.source.key, "page": c.source.page, "quote": c.source.quote} if c.source else {})}
-            for c in claims]
-    text = "\n".join(f"{r['id']:24} {r.get('key', '-')} p.{r.get('page', '-')}  {r['text'][:60]}" for r in rows)
+    rows = api.claim_list(_project(args))
+
+    def evidence(r):
+        if "key" in r:
+            return f"{r['key']} p.{r['page']}"
+        res = r.get("result") or {}
+        return f"run {res.get('run')} / {res.get('metric')}" if res else "-"
+
+    text = "\n".join(f"{r['id']:24} {evidence(r):34} {r['text'][:50]}" for r in rows)
     _out(rows, args.json, text or "no claims yet")
     return 0
 
 
 def cmd_run(args) -> int:
-    project = find_project(args.project)
     command = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
-    run = execute(project, command, name=args.name, echo=not args.quiet)
-    path = write_results_tex(project)
-    status = "ok" if run.exit_code == 0 else f"failed (exit {run.exit_code})"
-    print(f"\nrun {run.id}: {status}, {len(run.metrics)} metric(s)", file=sys.stderr)
-    if run.exit_code == 0 and not run.metrics:
-        print("  no metrics logged: call leafwright.log_metric(name, value) in the script, "
-              "or this run can't feed the paper", file=sys.stderr)
-    for name in sorted(run.metrics):
-        print(f"  \\result{{{run.name}}}{{{name}}} = {run.display(name)}", file=sys.stderr)
-    print(f"  {project.rel(path)} updated", file=sys.stderr)
-    return run.exit_code or 0
+    r = api.run(_project(args), command, name=args.name, echo=not args.quiet, timeout=args.timeout)
+    status = "ok" if r["exit_code"] == 0 else (
+        "timed out" if r["timed_out"] else f"failed (exit {r['exit_code']})")
+    print(f"\nrun {r['id']}: {status}, {len(r['metrics'])} metric(s)", file=sys.stderr)
+    if r.get("note"):
+        print(f"  {r['note']}", file=sys.stderr)
+    for m, value in r["metrics"].items():
+        print(f"  {r['latex'][m]} = {value}", file=sys.stderr)
+    print(f"  {r['results_tex']} updated", file=sys.stderr)
+    return r["exit_code"] if r["exit_code"] and r["exit_code"] > 0 else (1 if r["exit_code"] else 0)
 
 
 def cmd_results(args) -> int:
-    project = find_project(args.project)
-    path = write_results_tex(project)
-    current = current_runs(project)
+    project = _project(args)
+    rows = api.results(project, all_runs=args.all)
     if args.all:
-        rows = [{"id": r.id, "name": r.name, "exit_code": r.exit_code, "metrics": len(r.metrics),
-                 "current": getattr(current.get(r.name), "id", None) == r.id} for r in list_runs(project)]
         text = "\n".join(f"{'*' if r['current'] else ' '} {r['id']:40} exit={r['exit_code']} "
                          f"metrics={r['metrics']}" for r in rows)
     else:
-        rows = [{"name": n, "run": r.id, "metrics": {m: r.display(m) for m in sorted(r.metrics)}}
-                for n, r in sorted(current.items())]
         text = "\n".join(f"{r['name']} ({r['run']})\n" + "\n".join(
             f"    {m} = {v}" for m, v in r["metrics"].items()) for r in rows)
-    _out(rows, args.json, (text or "no successful runs yet") + f"\n({project.rel(path)} regenerated)")
+    _out(rows, args.json, (text or "no successful runs yet") + "\n(paper/results.tex regenerated)")
     return 0
 
 
 def cmd_build(args) -> int:
-    from .build import build
-
-    project = find_project(args.project)
-    r = build(project)
-    data = {"ok": r.ok, "pdf": project.rel(r.pdf) if r.pdf else None, "pages": r.pages,
-            "main_pages": r.main_pages, "page_limit": r.page_limit, "over_limit": r.over_limit,
-            "warnings": r.warnings}
+    r = api.build(_project(args))
     if args.json:
-        print(json.dumps(data, indent=2))
+        print(json.dumps(r, indent=2))
     else:
-        if not r.ok:
-            print(r.log_tail)
+        if not r["ok"]:
+            print(r.get("log_tail", ""))
             print("\nbuild FAILED")
-        if r.pdf:
-            limit = f" (limit {r.page_limit})" if r.page_limit else ""
-            print(f"{data['pdf']}: {r.pages} pages, main text {r.main_pages}{limit}")
-        for w in r.warnings:
+        if r["pdf"]:
+            limit = f" (limit {r['page_limit']})" if r["page_limit"] else ""
+            print(f"{r['pdf']}: {r['pages']} pages, main text {r['main_pages']}{limit}")
+        for w in r["warnings"]:
             print(f"warning: {w}")
-        if r.over_limit:
-            print(f"OVER the page limit by {r.main_pages - r.page_limit} page(s)")
-    return 0 if r.ok and not r.over_limit else 1
+        if r["over_limit"]:
+            print(f"OVER the page limit by {r['main_pages'] - r['page_limit']} page(s)")
+    return 0 if r["ok"] and not r["over_limit"] else 1
 
 
 def cmd_check(args) -> int:
-    findings = run_checks(find_project(args.project))
-    errors = sum(f.level == ERROR for f in findings)
-    warnings = len(findings) - errors
+    from .check import Finding
+
+    r = api.check(_project(args))
     if args.json:
-        print(json.dumps({"ok": errors == 0, "errors": errors, "warnings": warnings,
-                          "findings": [f.to_dict() for f in findings]}, indent=2, ensure_ascii=False))
+        print(json.dumps(r, indent=2, ensure_ascii=False))
     else:
-        for f in findings:
-            print(f.format())
-        print(f"\n{'FAIL' if errors else 'ok'}: {errors} error(s), {warnings} warning(s)")
-    return 1 if errors else 0
+        for f in r["findings"]:
+            print(Finding(**f).format())
+        print(f"\n{'ok' if r['ok'] else 'FAIL'}: {r['errors']} error(s), {r['warnings']} warning(s)")
+    return 0 if r["ok"] else 1
+
+
+def cmd_mcp(args) -> int:
+    from .mcp_server import serve
+
+    serve(args.project)
+    return 0
 
 
 # -- parser -----------------------------------------------------------------------
@@ -276,15 +243,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp = ref.add_parser("page", parents=[common], help="print one page of a source's text")
     sp.add_argument("key")
     sp.add_argument("page", type=int)
+    sp.add_argument("--image", action="store_true",
+                    help="also save the page as a PNG (for figures and tables) and print its path")
     json_flag(sp)
     sp.set_defaults(func=cmd_ref_page)
 
     claim = sub.add_parser("claim", parents=[common], help="record claims and their evidence").add_subparsers(dest="claim_cmd", required=True)
     sp = claim.add_parser("add", parents=[common], help="add a claim; the quote is verified first")
     sp.add_argument("id")
-    sp.add_argument("--key", required=True, help="source key")
-    sp.add_argument("--page", type=int, required=True, help="PDF page, counting from 1")
-    sp.add_argument("--quote", required=True, help="exact words from that page")
+    sp.add_argument("--key", help="source key (a claim about a paper)")
+    sp.add_argument("--page", type=int, help="PDF page, counting from 1")
+    sp.add_argument("--quote", help="exact words from that page")
+    sp.add_argument("--run", help="run name (a claim about our results)")
+    sp.add_argument("--metric", help="metric logged by that run")
     sp.add_argument("--text", help="the claim as stated in the paper")
     sp.add_argument("--force", action="store_true", help="record it even if the quote isn't found")
     sp.set_defaults(func=cmd_claim_add)
@@ -296,6 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
                         usage="leafwright run [--name NAME] -- <command> [args...]")
     sp.add_argument("--name", help="run name the paper cites, e.g. base (default: script name)")
     sp.add_argument("-q", "--quiet", action="store_true", help="don't echo the command's output")
+    sp.add_argument("--timeout", type=float, help="kill the command after this many seconds")
     sp.add_argument("cmd", nargs=argparse.REMAINDER)
     sp.set_defaults(func=cmd_run)
 
@@ -311,6 +283,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("check", parents=[common], help="check the paper against its evidence")
     json_flag(sp)
     sp.set_defaults(func=cmd_check)
+
+    sp = sub.add_parser("mcp", parents=[common], help="serve the tools to an agent over MCP (stdio)")
+    sp.set_defaults(func=cmd_mcp)
     return p
 
 

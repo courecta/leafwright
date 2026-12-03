@@ -27,21 +27,62 @@ MIN_QUOTE_CHARS = 12
 # -- extraction ----------------------------------------------------------------
 
 
-def extract_pages(pdf: Path) -> list[str]:
-    """Text of each page. Uses PyMuPDF when installed, else pypdf."""
+def _pymupdf():
+    """The PyMuPDF module if installed (new name first; `fitz` is deprecated)."""
     try:
-        import fitz  # PyMuPDF
+        import pymupdf
 
-        with fitz.open(pdf) as doc:
-            return [page.get_text() for page in doc]
+        return pymupdf
     except ImportError:
         pass
+    try:
+        import fitz
+
+        return fitz
+    except ImportError:
+        return None
+
+
+def extract_pages(pdf: Path) -> list[str]:
+    """Text of each page. Uses PyMuPDF when installed, else pypdf."""
+    mu = _pymupdf()
+    if mu is not None:
+        with mu.open(pdf) as doc:
+            return [page.get_text() for page in doc]
 
     import pypdf
 
     logging.getLogger("pypdf").setLevel(logging.ERROR)  # noisy about harmless quirks
     reader = pypdf.PdfReader(pdf)
     return [(page.extract_text() or "") for page in reader.pages]
+
+
+def render_page(pdf: Path, page: int, dpi: int = 110) -> bytes | None:
+    """PNG of one page (1-based), or None when no renderer is available.
+
+    Figures and tables only survive as pictures; text layers mangle both.
+    """
+    mu = _pymupdf()
+    if mu is not None:
+        try:
+            with mu.open(pdf) as doc:
+                if not 1 <= page <= doc.page_count:
+                    return None
+                return doc[page - 1].get_pixmap(dpi=dpi).tobytes("png")
+        except Exception:  # a damaged PDF still has its text; just no picture
+            return None
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not shutil.which("pdftoppm"):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "page"
+        proc = subprocess.run(["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page),
+                               "-singlefile", str(pdf), str(out)], capture_output=True, timeout=60)
+        png = out.with_suffix(".png")
+        return png.read_bytes() if proc.returncode == 0 and png.exists() else None
 
 
 def format_pages(pages: list[str]) -> str:
@@ -160,18 +201,38 @@ def locate(quote: str, pages: dict[int, str]) -> list[tuple[int, float]]:
     return sorted(scored, key=lambda x: (-x[1], x[0]))
 
 
+# PDF text layers drop LaTeX notation: d_{model} comes out as "dmodel", $h=8$ as "h = 8".
+_NOTATION_RE = re.compile(r"[_^{}$\\]")
+
+
+def _flatten(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).translate(_CHAR_MAP)
+    return _WS_RE.sub(" ", _NOTATION_RE.sub("", text))
+
+
 def search(text: str, pages: dict[int, str], context: int = 80) -> list[tuple[int, str]]:
-    """Exact (normalized) occurrences of text: (page, snippet) pairs."""
-    needle = _WS_RE.sub(" ", unicodedata.normalize("NFKC", text).translate(_CHAR_MAP)).strip().lower()
+    """Occurrences of text: (page, snippet) pairs. Case, spacing, dash styles and LaTeX
+    notation (_ ^ { } $ \\) are ignored, so "d_model=512" finds "dmodel = 512"."""
+    needle = re.sub(r"\s+", "", _flatten(text)).lower()
     if not needle:
         return []
     hits = []
     for n, page in pages.items():
+        # Snippets show the page as it is (spacing collapsed); matching skips spaces and
+        # notation, remembering where each kept character sat.
         flat = _WS_RE.sub(" ", unicodedata.normalize("NFKC", page).translate(_CHAR_MAP))
-        low = flat.lower()
+        index = [i for i, ch in enumerate(flat) if not ch.isspace() and not _NOTATION_RE.match(ch)]
+        squeezed = "".join(flat[i] for i in index).lower()
         start = 0
-        while (i := low.find(needle, start)) != -1:
-            a, b = max(0, i - context), min(len(flat), i + len(needle) + context)
+        while (k := squeezed.find(needle, start)) != -1:
+            i, j = index[k], index[k + len(needle) - 1] + 1
+            a, b = max(0, i - context), min(len(flat), j + context)
             hits.append((n, ("…" if a else "") + flat[a:b] + ("…" if b < len(flat) else "")))
-            start = i + len(needle)
+            start = k + len(needle)
     return hits
+
+
+def quote_has_number(number: str, quote: str) -> bool:
+    """Does number appear, whole, in quote? "28.4" is in "a BLEU of 28.4."; "4" is not
+    in "40" or "4.5"; thousands separators must match."""
+    return re.search(rf"(?<![\d.,]){re.escape(number)}(?![\d]|[.,]\d)", normalize(quote)) is not None
