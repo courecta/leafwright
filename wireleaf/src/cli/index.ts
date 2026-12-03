@@ -8,9 +8,11 @@ import { getServerUrl, loadProjectConfig, CONFIG_DIR, CONFIG_FILE } from "../con
 import { logger } from "../logger.js";
 import { startDaemon, daemonize, stop as stopDaemon, status as daemonStatus, tailLog, type DaemonConfig } from "../daemon/index.js";
 import { loadStored } from "../connection/cookieStore.js";
-import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection/socket.js";
+import { ensureSocketForProject, joinDoc, leaveDoc, disconnectActive, decodePackedUtf8 } from "../connection/socket.js";
 import { captureCookie } from "../connection/browserLogin.js";
-import { discoverAndSaveCsrf, listProjects, getAccountEmail } from "../connection/http.js";
+import { discoverAndSaveCsrf, listProjects, getAccountEmail, olGet, asJson } from "../connection/http.js";
+import { flattenTree } from "../connection/projectTypes.js";
+import { buildComments, parseThreads, type ReviewComment } from "../review/comments.js";
 import { OverleafAuthError } from "../connection/errors.js";
 import { cmdTui } from "../tui/index.js";
 import * as registry from "../registry.js";
@@ -338,6 +340,49 @@ async function cmdDoctor(localDir: string): Promise<void> {
   }
 }
 
+/**
+ * The project's review comments: file, line, the commented text and the thread.
+ * Read-only; a second connection, so it works while the daemon runs.
+ */
+async function cmdComments(localDir: string, asJsonOut: boolean, includeResolved: boolean): Promise<void> {
+  const dir = resolve(localDir);
+  const config = loadProjectConfig(dir);
+  const server = config.server || getServerUrl();
+  const identity = await loadStored(server);
+  if (!identity) {
+    logger.error(`No stored session for ${server}. Run 'olsyncd init' first.`);
+    process.exit(1);
+  }
+  let comments: ReviewComment[];
+  try {
+    const socket = await ensureSocketForProject(server, config.project_id, identity);
+    const root = socket.joinedProject?.rootFolder?.[0];
+    const docs: Array<{ path: string; content: string; ranges: unknown }> = [];
+    for (const entity of root ? flattenTree(root) : []) {
+      if (entity.kind !== "doc") continue;
+      const r = await joinDoc(entity._id);
+      docs.push({ path: entity.path, content: r.docLines.join("\n"), ranges: r.ranges });
+      await leaveDoc(entity._id).catch(() => undefined);
+    }
+    const threads = parseThreads(await asJson(await olGet(server, `/project/${config.project_id}/threads`, identity)));
+    comments = buildComments(docs, threads, { includeResolved, decode: decodePackedUtf8 });
+  } finally {
+    disconnectActive();
+  }
+  if (asJsonOut) {
+    console.log(JSON.stringify({ project_id: config.project_id, comments }, null, 2));
+    return;
+  }
+  if (comments.length === 0) {
+    console.log("No open comments.");
+    return;
+  }
+  for (const c of comments) {
+    console.log(`${c.path}:${c.line}${c.resolved ? " (resolved)" : ""}  "${c.quote}"`);
+    for (const m of c.messages) console.log(`    ${m.author}: ${m.content}`);
+  }
+}
+
 function resolveTargetDirs(rawDir: string | undefined, flags: CliArgs["flags"]): string[] {
   const wantAll = flags["all"] === true || rawDir === undefined;
   if (!wantAll) return [resolve(rawDir!)];
@@ -395,6 +440,9 @@ async function main(): Promise<void> {
     case "doctor":
       await cmdDoctor(dir);
       break;
+    case "comments":
+      await cmdComments(dir, flags["json"] === true, flags["resolved"] === true);
+      break;
     case "tui": {
       // No dir given: if cwd is a project use it, otherwise pick the sole
       // registered project (if exactly one) so `olsyncd tui` from anywhere works.
@@ -426,6 +474,7 @@ Usage:
   olsyncd status [--all]           Show daemon + per-file sync state
   olsyncd log [--lines=N] [--all]  Tail the daemon log(s)
   olsyncd doctor                   Run connectivity + auth checks
+  olsyncd comments [--json] [--resolved]  List review comments: file, line, text, thread
   olsyncd tui                      Open a tmux workspace: file tree + editor + agent
 `);
       break;

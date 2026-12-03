@@ -8,8 +8,9 @@ It targets the failure strong models still have: not inventing papers, but
 misremembering a detail from an appendix or a table. The agent copies a quote from the
 page while it writes, and leafwright verifies the quote is really there.
 
-Status: milestones 1-4 of the [design doc](https://claude.ai/artifact/6dbHBZvGUfyvX7hRzgLscm), and the benchmark of milestone 5 ([bench/](bench/README.md)); its results are not in yet.
-Overleaf sync through leafwright comes next.
+Status: milestones 1-6 of the [design doc](https://claude.ai/artifact/6dbHBZvGUfyvX7hRzgLscm). The
+benchmark ([bench/](bench/README.md)) has only pilot results so far, and Overleaf sync has
+not yet been tested against a live Overleaf project from leafwright.
 
 ## What's in this repo
 
@@ -143,6 +144,28 @@ Each run has a name. `\result{base}{acc}` prints the metric from the *current* r
 index for grep and quote checking; read the PDF itself for figures and tables. Page numbers
 are PDF pages counted from 1, not the numbers printed on the page.
 
+## Overleaf
+
+`paper/` can stay in live sync with an Overleaf project, so co-authors read and comment
+in the browser while the agent edits files. leafwright drives
+[wireleaf](wireleaf/README.md) (`olsyncd`), which needs Node 20+:
+
+```bash
+cd wireleaf && npm ci && npm run build && npm link   # once: puts `olsyncd` on PATH
+leafwright sync setup --overleaf <project id>       # once per project: browser sign-in, links paper/
+leafwright sync start                                # background daemon; `sync stop` ends it
+leafwright sync status                               # daemon, per-file state, conflicts, log
+leafwright sync comments                             # open review comments: file, line, thread
+```
+
+The project id is the last part of the project's Overleaf URL. Generated files
+(`refs.bib`, `results.tex`) are written into `paper/` and reach Overleaf like any edit.
+Over MCP, agents get `sync_status` and `review_comments` (read-only): they address each
+comment in the files and leave resolving threads to people. When an Overleaf edit and a
+local one overlap, wireleaf keeps the local file and saves Overleaf's as `<file>.remote`;
+`check` fails until it is merged and deleted. Overleaf is optional: without it, `paper/`
+is a normal LaTeX folder.
+
 ## Check rules
 
 | Rule | Level | Fails when |
@@ -162,6 +185,7 @@ are PDF pages counted from 1, not the numbers printed on the page.
 | number-from-macro | error | a decimal or percentage is typed into a table that uses `\result`, a result claim's line doesn't use its macro, or a run's value is copied into the text |
 | results-fresh | error | a cited run was made with different code than `code/` holds now (pin it to keep it on purpose) |
 | page-budget | error / warning | main text exceeds `paper.page_limit` (error); not built, or the build is stale (warning) |
+| sync-conflict | error | wireleaf couldn't merge an Overleaf edit with a local one and saved Overleaf's version as `<file>.remote` |
 
 A sentence is the text a `% claim:` marker vouches for: its line plus the lines of the same
 sentence above it, back to a blank line, a heading or another marker. Numbers in table and
@@ -185,7 +209,7 @@ leafwright init [dir] [--overleaf ID]
 leafwright ref add <arxiv id|doi|url|title>... [--key KEY] [--pdf FILE]
 leafwright ref list | remove <key> | sync [--force] [--refresh]
 leafwright ref search <query> [--source openalex|arxiv|semanticscholar]
-leafwright ref find <text> [--key KEY] | page <key> <n|Sn> [--image]
+leafwright ref find <text> [--key KEY] | page <key> <n|Sn> [--image] [--region R]
 leafwright claim add <id> --key K --page N|SN --quote Q [--text T] [--force]
 leafwright claim add <id> --run R --metric M [--text T]
 leafwright claim list
@@ -193,6 +217,8 @@ leafwright run [--name NAME] [-q] [--timeout S] -- <command>
 leafwright results [--all] [--json]
 leafwright build [--json]
 leafwright check [--json]
+leafwright sync setup [--overleaf ID] | start | stop | status [--json]
+leafwright sync comments [--resolved] [--json]
 leafwright mcp                     # MCP server on stdio
 ```
 

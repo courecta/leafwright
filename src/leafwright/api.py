@@ -256,6 +256,39 @@ def build(project: Project) -> dict:
             "warnings": r.warnings, **({} if r.ok else {"log_tail": r.log_tail})}
 
 
+# -- sync (wireleaf) -------------------------------------------------------------------
+
+
+def sync_status(project: Project) -> dict:
+    from . import sync
+
+    return sync.status(project)
+
+
+def sync_setup(project: Project, overleaf_project: str = "") -> dict:
+    from . import sync
+
+    return sync.setup(project, overleaf_project)
+
+
+def sync_start(project: Project) -> dict:
+    from . import sync
+
+    return sync.start(project)
+
+
+def sync_stop(project: Project) -> dict:
+    from . import sync
+
+    return sync.stop(project)
+
+
+def review_comments(project: Project, include_resolved: bool = False) -> list[dict]:
+    from . import sync
+
+    return sync.comments(project, include_resolved=include_resolved)
+
+
 def check(project: Project) -> dict:
     findings = run_checks(project)
     errors = sum(f.level == ERROR for f in findings)

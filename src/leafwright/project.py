@@ -153,7 +153,7 @@ def init_project(root: Path, overleaf: str = "") -> tuple[Project, list[str]]:
     write("notes/claims.yaml", CLAIMS_TEMPLATE)
     for d in ("code", "results"):
         write(f"{d}/.gitkeep", "")
-    write(".gitignore", ".build/\n__pycache__/\n")
+    write(".gitignore", ".build/\n__pycache__/\npaper/.olsync/\n")
 
     from .agentdocs import AGENTS_MD, CLAUDE_MD, mcp_json
 

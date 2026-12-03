@@ -405,6 +405,21 @@ def check_pages(project: Project) -> list[Finding]:
     return out
 
 
+def check_sync(project: Project) -> list[Finding]:
+    """Overleaf and local edits that wireleaf couldn't merge: it kept the local file and
+    saved Overleaf's version as <file>.remote. Until merged, a co-author's edit is lost."""
+    from .sync import CONFLICT_SUFFIX, conflicts
+
+    out = []
+    for side in conflicts(project):
+        local = side.with_name(side.name[: -len(CONFLICT_SUFFIX)])
+        out.append(Finding("sync-conflict", ERROR,
+                           f"Overleaf and local edits to {_rel(project, local)} overlapped; "
+                           f"Overleaf's version is in {_rel(project, side)}", _rel(project, side),
+                           fix=f"merge what's needed from {side.name} into {local.name}, then delete {side.name}"))
+    return out
+
+
 def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]:
     store = store or RefStore(project)
     generated = {results_tex_path(project)}
@@ -427,4 +442,5 @@ def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]
     findings += check_sentences(project, claims, sources)
     findings += check_code_claims(project, claims, in_code)
     findings += check_pages(project)
+    findings += check_sync(project)
     return sorted(findings, key=lambda f: (f.level != ERROR, f.file or "", f.line or 0))

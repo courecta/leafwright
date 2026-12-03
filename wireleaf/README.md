@@ -78,6 +78,7 @@ olsyncd stop                                # stop a background daemon (SIGTERM,
 olsyncd status                              # daemon PID + per-file sync state + recent log
 olsyncd log [--lines=N]                     # tail the daemon log
 olsyncd doctor                              # connectivity + auth + protocol sanity checks
+olsyncd comments [--json] [--resolved]      # review comments: file, line, commented text, thread
 olsyncd tui                                 # tmux workspace: file tree + editor + agent
 ```
 
@@ -92,6 +93,14 @@ All commands take an optional directory argument (default `.`).
 ### `start`
 
 Runs the daemon in the foreground (Ctrl-C stops it gracefully). With `--daemonize`, it forks a detached background process and records its PID in `.olsync/daemon.pid`, logging to `.olsync/daemon.log`. `daemonize` waits until the daemon reports it is running.
+
+### `comments`
+
+Lists the project's open review comments: for each, the file and line, the text it is
+anchored to, and the thread's messages (`--resolved` includes resolved threads, `--json`
+prints JSON). It reads the comment ranges from `joinDoc` and the threads from
+`GET /project/:id/threads`, on its own connection, so it works while the daemon runs.
+leafwright's `sync comments` and its `review_comments` MCP tool are built on it.
 
 ### `doctor`
 

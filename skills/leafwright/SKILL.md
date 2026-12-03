@@ -54,6 +54,14 @@ tools when you have them; otherwise the same commands exist on the command line.
 5. **Done means `check` passes.** Run it after each writing session and fix every error;
    each finding names the file, line and fix. Fix warnings too, or say why not. If a
    LaTeX compiler is available, `build` the paper and look at the PDF.
+6. **Co-authors review in Overleaf.** When `paper/` syncs with Overleaf (`sync_status`),
+   your saved edits reach the shared project within seconds and theirs reach your files.
+   To address review, `review_comments` lists each open comment with its file, line,
+   the commented text and the thread. Fix each one in the files under the rules above
+   (a comment that questions a number means reading the page again), then say in your
+   reply what you changed for each. Leave resolving threads to the people. A
+   `sync-conflict` finding means an Overleaf edit overlapped yours: merge what's needed
+   from `<file>.remote` into the file, then delete the `.remote` file.
 
 ## What `check` verifies, and what it doesn't
 
@@ -81,6 +89,8 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 | Current results | `results` | `leafwright results` |
 | Compile, count pages | `build` | `leafwright build` |
 | Check everything | `check` | `leafwright check [--json]` |
+| Overleaf sync state | `sync_status` | `leafwright sync status` (also `sync setup`, `start`, `stop`) |
+| Review comments | `review_comments` | `leafwright sync comments [--resolved]` |
 
 Pages are pages of the PDF in `refs/`, counted from 1; they may differ from the numbers
 printed on them, and from the published version when the PDF is the arXiv preprint

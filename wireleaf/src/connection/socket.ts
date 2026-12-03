@@ -55,7 +55,7 @@ interface PendingAck {
   timer: NodeJS.Timeout;
 }
 
-function decodePackedUtf8(line: string): string {
+export function decodePackedUtf8(line: string): string {
   return Buffer.from(line, "latin1").toString("utf8");
 }
 

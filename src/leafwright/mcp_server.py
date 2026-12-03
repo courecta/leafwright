@@ -40,6 +40,8 @@ Rules:
   script. In the paper write numbers only as \\result{<run>}{<metric>}; never type them.
 - Never edit generated files: paper/refs.bib, paper/results.tex, results/*/run.json.
 - You are done only when `check` reports no errors. Read each finding's `fix`.
+- If paper/ syncs with Overleaf, review_comments lists co-authors' comments (file, line,
+  thread): address each in the files and say what you changed; people resolve threads.
 """
 
 
@@ -183,6 +185,19 @@ def create_server(root: str | Path | None = None):
     def build() -> dict:
         """Compile the paper (latexmk or tectonic) and count main-text pages against the limit."""
         return api.build(project())
+
+    @tool(read_only)
+    def sync_status() -> dict:
+        """Is paper/ synced with Overleaf: daemon running or not, per-file sync state,
+        conflicts (Overleaf's version saved as <file>.remote: merge it, then delete it)."""
+        return api.sync_status(project())
+
+    @tool(ToolAnnotations(read_only_hint=True, open_world_hint=True))
+    def review_comments(include_resolved: bool = False) -> list[dict]:
+        """Co-authors' review comments from Overleaf, each with file, line, the commented
+        text, that line as it reads locally, and the thread's messages. Address each one in
+        the files (edits reach Overleaf through the sync); leave resolving to the people."""
+        return api.review_comments(project(), include_resolved=include_resolved)
 
     @tool(read_only)
     def check() -> dict:
