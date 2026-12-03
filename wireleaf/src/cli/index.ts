@@ -1,0 +1,441 @@
+#!/usr/bin/env node
+
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { homedir } from "node:os";
+import { createInterface } from "node:readline";
+import { getServerUrl, loadProjectConfig, CONFIG_DIR, CONFIG_FILE } from "../config.js";
+import { logger } from "../logger.js";
+import { startDaemon, daemonize, stop as stopDaemon, status as daemonStatus, tailLog, type DaemonConfig } from "../daemon/index.js";
+import { loadStored } from "../connection/cookieStore.js";
+import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection/socket.js";
+import { captureCookie } from "../connection/browserLogin.js";
+import { discoverAndSaveCsrf, listProjects, getAccountEmail } from "../connection/http.js";
+import { OverleafAuthError } from "../connection/errors.js";
+import { cmdTui } from "../tui/index.js";
+import * as registry from "../registry.js";
+import { IGNORE_FILE, IGNORE_TEMPLATE } from "../watcher/ignore.js";
+
+interface CliArgs {
+  command: string;
+  args: string[];
+  flags: Record<string, string | boolean>;
+}
+
+let currentDaemon: Awaited<ReturnType<typeof startDaemon>> | null = null;
+
+function parseArgs(argv: string[]): CliArgs {
+  const args: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  let command = "";
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!command) {
+      command = arg;
+    } else if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq > 0) {
+        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      } else {
+        flags[arg.slice(2)] = true;
+      }
+    } else {
+      args.push(arg);
+    }
+  }
+
+  return { command, args, flags };
+}
+
+function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    rl.question(question, (ans) => {
+      rl.close();
+      resolve(ans.trim());
+    });
+  });
+}
+
+async function cmdInit(localDir: string, explicitProjectId?: string): Promise<void> {
+  const dir = resolve(localDir);
+  const configPath = join(dir, CONFIG_DIR, CONFIG_FILE);
+
+  if (existsSync(configPath)) {
+    logger.error(`Config already exists at ${configPath}. Use 'olsyncd start' to begin syncing.`);
+    process.exit(1);
+  }
+
+  const server = getServerUrl();
+  console.log(`olsyncd init: ${dir}`);
+  console.log(`  Server: ${server}`);
+
+  // 1) Ensure a valid session (browser login if none stored).
+  let identity = await loadStored(server);
+  if (!identity) {
+    console.log("  No stored session — opening your browser to sign in...");
+    const cookie = await captureCookie(server);
+    identity = await discoverAndSaveCsrf(server, cookie);
+    console.log("  Session captured.");
+  } else if (!identity.csrf || identity.csrf === "placeholder") {
+    identity = await discoverAndSaveCsrf(server, identity.cookie);
+  }
+
+  // 2) Resolve the project id: explicit arg, or interactive picker.
+  let projectId = explicitProjectId;
+  if (!projectId) {
+    let projects: Awaited<ReturnType<typeof listProjects>> = [];
+    try {
+      projects = await listProjects(server, identity);
+    } catch (err) {
+      if (err instanceof OverleafAuthError) {
+        console.log("  Stored session expired — opening your browser to sign in again...");
+        const cookie = await captureCookie(server);
+        identity = await discoverAndSaveCsrf(server, cookie);
+        console.log("  Session refreshed.");
+        projects = await listProjects(server, identity);
+      } else throw err;
+    }
+    if (projects.length === 0) {
+      console.log("  No projects found for this account.");
+      projectId = (await ask("  Paste a project id (or Enter to abort): ")) || "";
+      if (!projectId) process.exit(0);
+    } else {
+      console.log("  Projects:");
+      projects.forEach((p, i) => console.log(`    [${i + 1}] ${p.name}  (${p.id})`));
+      const sel = await ask(`  Select project [1-${projects.length}] or paste an id: `);
+      const n = Number(sel);
+      if (Number.isInteger(n) && n >= 1 && n <= projects.length) {
+        projectId = projects[n - 1].id;
+      } else if (sel) {
+        projectId = sel;
+      } else {
+        process.exit(0);
+      }
+    }
+  }
+
+  mkdirSync(join(dir, CONFIG_DIR), { recursive: true });
+  const config = {
+    server,
+    project_id: projectId,
+    watch_paths: ["**/*.tex", "**/*.bib"],
+    debounce_ms: 400,
+    cookie_path: "",
+  };
+  writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
+  registry.addProject(dir);
+  console.log(`  Wrote ${configPath}`);
+  const ignorePath = join(dir, IGNORE_FILE);
+  if (!existsSync(ignorePath)) {
+    writeFileSync(ignorePath, IGNORE_TEMPLATE, "utf-8");
+    console.log(`  Wrote ${ignorePath} (edit it to keep local files out of Overleaf)`);
+  }
+  console.log("  Done. Run 'olsyncd start' (from anywhere) or 'olsyncd start --daemonize' to begin syncing.");
+}
+
+function sanitizeForPath(name: string): string {
+  // Keep it filesystem-friendly: lower-ish, no slashes, no leading dots.
+  let s = name.trim().replace(/[\/\\]+/g, "-").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!s || s === "." || s === "..") s = "project";
+  // Cap length to avoid ENAMETOOLONG.
+  if (s.length > 80) s = s.slice(0, 80).replace(/-+$/g, "");
+  return s;
+}
+
+async function deriveAccountHome(server: string, identity: { cookie: string; csrf: string }): Promise<string> {
+  let email = "";
+  try {
+    email = await getAccountEmail(server, identity as unknown as Parameters<typeof getAccountEmail>[1]);
+  } catch {
+    /* ignore — fallback below */
+  }
+  const localPart = email ? email.split("@")[0] : "";
+  const baseName = localPart ? sanitizeForPath(localPart) : sanitizeForPath(new URL(server).host);
+  return join(homedir(), `overleaf-${baseName}`);
+}
+
+async function cmdClone(projectQuery?: string, explicitDir?: string): Promise<void> {
+  const server = getServerUrl();
+
+  // Ensure auth (browser login if needed).
+  let identity = await loadStored(server);
+  if (!identity) {
+    console.log("  No stored session — opening your browser to sign in...");
+    const cookie = await captureCookie(server);
+    identity = await discoverAndSaveCsrf(server, cookie);
+    console.log("  Session captured.");
+  } else if (!identity.csrf || identity.csrf === "placeholder") {
+    identity = await discoverAndSaveCsrf(server, identity.cookie);
+  }
+
+  // Resolve project (by id or name, or interactive picker).
+  let projects: Awaited<ReturnType<typeof listProjects>> = [];
+  try {
+    projects = await listProjects(server, identity);
+  } catch (err) {
+    if (err instanceof OverleafAuthError) {
+      console.log("  Stored session expired — opening your browser to sign in again...");
+      const cookie = await captureCookie(server);
+      identity = await discoverAndSaveCsrf(server, cookie);
+      console.log("  Session refreshed.");
+      projects = await listProjects(server, identity);
+    } else throw err;
+  }
+  let project: { id: string; name: string } | undefined;
+  if (projectQuery) {
+    project = projects.find((p) => p.id === projectQuery) ?? projects.find((p) => p.name === projectQuery);
+    if (!project) {
+      logger.error(`No project matching '${projectQuery}'. Use 'olsyncd clone' with no args to pick interactively.`);
+      process.exit(1);
+    }
+  } else if (projects.length === 0) {
+    const id = (await ask("  Paste a project id (or Enter to abort): ")).trim();
+    if (!id) process.exit(0);
+    const found = projects.find((p) => p.id === id);
+    project = found ?? { id, name: sanitizeForPath(id.slice(0, 8)) };
+  } else {
+    console.log("  Projects:");
+    projects.forEach((p, i) => console.log(`    [${i + 1}] ${p.name}  (${p.id})`));
+    const sel = await ask(`  Select project [1-${projects.length}] or paste an id: `);
+    const n = Number(sel);
+    if (Number.isInteger(n) && n >= 1 && n <= projects.length) project = projects[n - 1];
+    else if (sel) project = projects.find((p) => p.id === sel) ?? { id: sel, name: sanitizeForPath(sel.slice(0, 8)) };
+    else process.exit(0);
+  }
+
+  // Determine target directory: explicit --dir / positional, or derived home.
+  let targetDir: string;
+  if (explicitDir) {
+    targetDir = resolve(explicitDir);
+  } else {
+    const home = await deriveAccountHome(server, identity);
+    targetDir = join(home, sanitizeForPath(project.name));
+  }
+
+  // Delegate to init (which writes config and registers). Reuse its logic.
+  console.log(`  Cloning '${project.name}' → ${targetDir}`);
+  await cmdInit(targetDir, project.id);
+}
+
+async function cmdStart(localDir: string, daemonizeFlag: boolean): Promise<void> {
+  const dir = resolve(localDir);
+  const config = loadProjectConfig(dir);
+
+  if (!config.project_id) {
+    logger.error("project_id not set in .olsync/config.json. Run 'olsyncd init' first.");
+    process.exit(1);
+  }
+
+  const daemonConfig: DaemonConfig = {
+    server: config.server || getServerUrl(),
+    project_id: config.project_id,
+    watch_dir: dir,
+    watch_globs: config.watch_paths || ["**/*.tex", "**/*.bib"],
+    debounce_ms: config.debounce_ms || 400,
+  };
+
+  if (daemonizeFlag) {
+    const res = await daemonize(dir);
+    if (res.ok) {
+      logger.info(`Daemon running in background (PID ${res.pid}).`);
+      logger.info(`Log: ${resolve(dir, CONFIG_DIR, "daemon.log")}`);
+    } else {
+      logger.error(`Daemon failed to become ready (PID ${res.pid}). Check the log.`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  currentDaemon = await startDaemon(daemonConfig);
+
+  const shutdown = async () => {
+    logger.info("Shutting down...");
+    if (currentDaemon) {
+      await currentDaemon.stop();
+      currentDaemon = null;
+    }
+    process.exit(0);
+  };
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+async function cmdStop(localDir: string): Promise<void> {
+  await stopDaemon(resolve(localDir));
+}
+
+async function cmdStatus(localDir: string): Promise<void> {
+  const dir = resolve(localDir);
+  const st = daemonStatus(dir);
+  console.log(`olsyncd status: ${dir}`);
+  if (st.running) {
+    console.log(`  Daemon: RUNNING (PID ${st.pid})`);
+  } else {
+    console.log(`  Daemon: not running${st.pid ? ` (stale PID ${st.pid})` : ""}`);
+  }
+
+  // Per-file sync state from the daemon's status snapshot.
+  try {
+    const status = JSON.parse(readFileSync(join(dir, CONFIG_DIR, "status.json"), "utf-8")) as {
+      docs: Array<{ name: string; state: string; version: number; localPath?: string }>;
+      updatedAt: number;
+    };
+    console.log("");
+    console.log("  Documents:");
+    for (const d of status.docs) {
+      console.log(`    ${d.name}  [${d.state}]  v${d.version}`);
+    }
+    const age = Date.now() - status.updatedAt;
+    console.log(`    (status snapshot ${Math.round(age / 1000)}s ago)`);
+  } catch {
+    /* no status snapshot yet */
+  }
+
+  console.log("");
+  console.log("  Recent log:");
+  console.log(st.logTail.split("\n").map((l) => "    " + l).join("\n") || "    (empty)");
+}
+
+async function cmdLog(localDir: string, n: number): Promise<void> {
+  const dir = resolve(localDir);
+  console.log(tailLog(dir, n));
+}
+
+async function cmdDoctor(localDir: string): Promise<void> {
+  const dir = resolve(localDir);
+  console.log("olsyncd doctor");
+
+  const config = loadProjectConfig(dir);
+  const server = config.server || getServerUrl();
+  console.log(`  Config: OK (server=${server}, project=${config.project_id})`);
+
+  const identity = await loadStored(server);
+  if (!identity) {
+    console.log(`  Auth: FAIL - no stored session for ${server}. Run 'olsyncd init'.`);
+    process.exit(1);
+  }
+  console.log("  Auth: OK (stored session)");
+
+  try {
+    const socket = await ensureSocketForProject(server, config.project_id, identity);
+    console.log(`  Socket: OK (publicId=${socket.publicId})`);
+    const rootFolder = socket.joinedProject?.rootFolder?.[0];
+    if (rootFolder && rootFolder.docs.length > 0) {
+      const doc = rootFolder.docs[0];
+      const r = await joinDoc(doc._id);
+      console.log(`  joinDoc: OK (${doc.name}, v${r.version})`);
+    } else {
+      console.log("  joinDoc: no docs in project to smoke-test");
+    }
+    disconnectActive();
+    console.log("doctor: all checks passed.");
+  } catch (err) {
+    console.log(`  FAIL: ${(err as Error).message}`);
+    process.exit(1);
+  }
+}
+
+function resolveTargetDirs(rawDir: string | undefined, flags: CliArgs["flags"]): string[] {
+  const wantAll = flags["all"] === true || rawDir === undefined;
+  if (!wantAll) return [resolve(rawDir!)];
+  const all = registry.listProjects();
+  if (all.length === 0) {
+    logger.error("No projects registered — run 'olsyncd init <dir>' first.");
+    process.exit(1);
+  }
+  return all;
+}
+
+async function main(): Promise<void> {
+  const { command, args, flags } = parseArgs(process.argv.slice(2));
+  const rawDir = args[0] as string | undefined;
+  const dir = rawDir ? resolve(rawDir) : ".";
+  const daemonizeFlag = flags["daemonize"] === true;
+  const logN = typeof flags["lines"] === "string" ? Number(flags["lines"]) || 20 : 20;
+
+  switch (command) {
+    case "init":
+      await cmdInit(dir, args[1]);
+      break;
+    case "clone": {
+      // `olsyncd clone [project] [dir]` — project can be name or id; dir optional.
+      // No bulk clone: one project per invocation.
+      const q = args[0] as string | undefined;
+      // Support `olsyncd clone --dir <path> <project>` style as well.
+      const dirFlag = typeof flags["dir"] === "string" ? (flags["dir"] as string) : undefined;
+      const positionalDir = args[1] as string | undefined;
+      await cmdClone(q, dirFlag ?? positionalDir);
+      break;
+    }
+    case "start": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      // Multiple dirs only make sense as background daemons.
+      const bg = daemonizeFlag || dirs.length > 1;
+      for (const d of dirs) await cmdStart(d, bg);
+      break;
+    }
+    case "stop": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      for (const d of dirs) await cmdStop(d);
+      break;
+    }
+    case "status": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      for (const d of dirs) await cmdStatus(d);
+      break;
+    }
+    case "log": {
+      const dirs = resolveTargetDirs(rawDir, flags);
+      for (const d of dirs) await cmdLog(d, logN);
+      break;
+    }
+    case "doctor":
+      await cmdDoctor(dir);
+      break;
+    case "tui": {
+      // No dir given: if cwd is a project use it, otherwise pick the sole
+      // registered project (if exactly one) so `olsyncd tui` from anywhere works.
+      let tuiDir = dir;
+      if (!rawDir) {
+        const all = registry.listProjects();
+        const cwdHasConfig = existsSync(join(dir, ".olsync", "config.json"));
+        if (!cwdHasConfig && all.length === 1) tuiDir = all[0];
+        else if (!cwdHasConfig && all.length > 1) {
+          logger.error("Multiple projects registered — pass a directory to 'olsyncd tui <dir>'.");
+          process.exit(1);
+        }
+      }
+      await cmdTui(tuiDir, flags["render"] === true);
+      break;
+    }
+    case "":
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(`olsyncd - headless real-time sync daemon for Overleaf
+
+Usage:
+  olsyncd init <local-dir>         Initialize a directory for syncing
+  olsyncd clone [project] [dir]    Clone a project into ~/overleaf-<user>/<name> (per-project, no bulk)
+    --dir <path>                   Override target directory
+  olsyncd start [--daemonize] [--all]  Start the daemon (no dir = all registered projects)
+  olsyncd stop [--all]             Stop the daemon(s) (no dir = all)
+  olsyncd status [--all]           Show daemon + per-file sync state
+  olsyncd log [--lines=N] [--all]  Tail the daemon log(s)
+  olsyncd doctor                   Run connectivity + auth checks
+  olsyncd tui                      Open a tmux workspace: file tree + editor + agent
+`);
+      break;
+    default:
+      logger.error(`Unknown command: ${command}`);
+      process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  logger.error(`Fatal: ${err.message}`);
+  process.exit(1);
+});
