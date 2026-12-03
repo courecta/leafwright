@@ -20,14 +20,25 @@ CONFIG_TEMPLATE = """\
 [paper]
 # Main LaTeX file, relative to paper/.
 main = "main.tex"
+# Page limit for the main text (references and appendix excluded). 0 = no limit.
+page_limit = 0
 
 [overleaf]
 # Overleaf project id, for `leafproof sync` (wireleaf). Leave empty to work locally.
 project_id = "{overleaf}"
+
+[results]
+# LaTeX macro the paper uses for numbers: \\result{{<run name>}}{{<metric>}}.
+macro = "result"
+
+[results.pins]
+# Cite a specific run instead of the latest successful one:
+# base = "20261203-141500-base"
 """
 
 MAIN_TEMPLATE = r"""\documentclass{article}
 \usepackage[numbers]{natbib}
+\input{results}  % numbers from experiments: \result{<run name>}{<metric>}
 
 \title{Untitled}
 \author{}
@@ -141,9 +152,16 @@ def init_project(root: Path, overleaf: str = "") -> tuple[Project, list[str]]:
     write("notes/claims.yaml", CLAIMS_TEMPLATE)
     for d in ("code", "results"):
         write(f"{d}/.gitkeep", "")
+    write(".gitignore", ".build/\n__pycache__/\n")
 
     project = load_project(root)
     if not project.bib_path.exists():
         atomic_write(project.bib_path, BIB_HEADER)
         created.append(project.rel(project.bib_path))
+
+    from .runs import results_tex_path, write_results_tex  # runs imports this module
+
+    if not results_tex_path(project).exists():
+        write_results_tex(project)
+        created.append(project.rel(results_tex_path(project)))
     return project, created

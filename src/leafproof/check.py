@@ -5,15 +5,25 @@ Every rule is a file lookup or string match: deterministic, fast, no model invol
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import LeafproofError
+from .build import measure, output_pdf, page_limit, stale_sources
 from .claims import Claim, load_claims
-from .latex import scan
+from .latex import find_value, hand_typed_table_numbers, load_sources, result_refs, scan
 from .pages import MIN_QUOTE_CHARS, QUOTE_THRESHOLD, locate, quote_length, quote_score
-from .project import Project
+from .project import CONFIG_NAME, Project
 from .refs import RefStore
+from .runs import (
+    code_fingerprint,
+    current_runs,
+    macro_name,
+    pins,
+    render_results_tex,
+    results_tex_path,
+)
 
 ERROR, WARNING = "error", "warning"
 
@@ -167,9 +177,127 @@ def check_markers(project: Project, claims: list[Claim], markers) -> list[Findin
     return out
 
 
+def check_results(project: Project, claims: list[Claim], markers, sources) -> list[Finding]:
+    """results-generated, result-exists, number-from-macro, results-fresh."""
+    out: list[Finding] = []
+    try:
+        macro = macro_name(project)
+        current = current_runs(project)
+    except LeafproofError as e:
+        return [Finding("result-exists", ERROR, str(e), CONFIG_NAME)]
+
+    tex_path = results_tex_path(project)
+    existing = tex_path.read_text(encoding="utf-8") if tex_path.exists() else None
+    if existing != render_results_tex(project, current):
+        what = "is missing" if existing is None else "is out of date or was edited by hand"
+        out.append(Finding("results-generated", ERROR, f"{_rel(project, tex_path)} {what}",
+                           _rel(project, tex_path), fix="leafproof results"))
+
+    def resolve(run: str, metric: str) -> str | None:
+        """Why \\result{run}{metric} can't be printed, or None if it can."""
+        if run not in current:
+            names = ", ".join(sorted(current)) or "none yet"
+            return f"no successful run named `{run}` (runs: {names})"
+        if metric not in current[run].metrics:
+            have = ", ".join(sorted(current[run].metrics))
+            return f"run `{run}` ({current[run].id}) has no metric `{metric}` (it has: {have})"
+        return None
+
+    used: set[str] = set()
+    for src in sources:
+        for ref in result_refs(src, macro):
+            used.add(ref.run)
+            if problem := resolve(ref.run, ref.metric):
+                out.append(Finding("result-exists", ERROR, f"\\{macro}{{{ref.run}}}{{{ref.metric}}}: {problem}",
+                                   _rel(project, ref.file), ref.line,
+                                   f"leafproof run --name {ref.run} -- <command>"))
+        for lit in hand_typed_table_numbers(src, macro):
+            out.append(Finding("number-from-macro", ERROR,
+                               f"`{lit.text}` is typed by hand in a results table",
+                               _rel(project, lit.file), lit.line,
+                               f"use \\{macro}{{<run>}}{{<metric>}}; if the number is from another paper, "
+                               "cite it on the row or mark the row `% claim:`"))
+
+    # A number copied out of a run instead of using the macro goes stale silently.
+    for name, run in current.items():
+        for metric in run.metrics:
+            value = run.display(metric) or ""
+            if "." not in value or sum(c.isdigit() for c in value) < 3:
+                continue  # too common to mean anything
+            for src in sources:
+                for line in find_value(src, macro, value):
+                    out.append(Finding("number-from-macro", WARNING,
+                                       f"`{value}` looks copied from run `{name}`; it won't update if the run does",
+                                       _rel(project, src.path), line, f"use \\{macro}{{{name}}}{{{metric}}}"))
+
+    lines_by_file = {src.path: src.code.split("\n") for src in sources}
+    marked_at = {}
+    for m in markers:
+        marked_at.setdefault(m.value, []).append(m)
+    where = _rel(project, project.claims_path)
+    for claim in claims:
+        r = claim.result
+        if r is None:
+            continue
+        if not isinstance(r, dict) or not r.get("run") or not r.get("metric"):
+            out.append(Finding("result-exists", ERROR, f"claim `{claim.id}`: result needs `run` and `metric`", where))
+            continue
+        run, metric = str(r["run"]), str(r["metric"])
+        used.add(run)
+        if problem := resolve(run, metric):
+            out.append(Finding("result-exists", ERROR, f"claim `{claim.id}`: {problem}", where))
+        call = re.compile(r"\\" + re.escape(macro) + r"\s*\{\s*" + re.escape(run) + r"\s*\}\s*\{\s*"
+                          + re.escape(metric) + r"\s*\}")
+        for m in marked_at.get(claim.id, []):
+            code_line = lines_by_file.get(m.file, [""])[m.line - 1] if m.file in lines_by_file else ""
+            if not call.search(code_line):
+                out.append(Finding("number-from-macro", ERROR,
+                                   f"the sentence marked `{claim.id}` doesn't use \\{macro}{{{run}}}{{{metric}}}",
+                                   _rel(project, m.file), m.line,
+                                   f"write the number as \\{macro}{{{run}}}{{{metric}}}"))
+
+    pinned = set(pins(project))
+    now = code_fingerprint(project.root / "code")
+    for name in sorted(used & set(current) - pinned):
+        run = current[name]
+        if run.code_fingerprint and run.code_fingerprint != now:
+            out.append(Finding("results-fresh", WARNING,
+                               f"run `{name}` ({run.id}) was made with different code than code/ holds now",
+                               _rel(project, run.dir / "run.json"),
+                               fix=f"rerun it: leafproof run --name {name} -- {' '.join(run.command)}"
+                                   f" (or pin it in {CONFIG_NAME} if the old result is intended)"))
+    return out
+
+
+def check_pages(project: Project) -> list[Finding]:
+    try:
+        limit = page_limit(project)
+    except LeafproofError as e:
+        return [Finding("page-budget", ERROR, str(e), CONFIG_NAME)]
+    if not limit:
+        return []
+    pdf = output_pdf(project)
+    if not pdf.exists():
+        return [Finding("page-budget", WARNING, f"page limit is {limit}, but the paper hasn't been built",
+                        fix="leafproof build")]
+    out = []
+    if stale := stale_sources(project, pdf):
+        out.append(Finding("page-budget", WARNING,
+                           f"the build is older than {len(stale)} changed file(s), e.g. {_rel(project, stale[0])}; "
+                           "page count may be out of date", fix="leafproof build"))
+    total, main = measure(pdf)
+    if main > limit:
+        out.append(Finding("page-budget", ERROR,
+                           f"main text runs {main} pages; the limit is {limit} ({total} pages in all)",
+                           _rel(project, pdf), fix="cut text, shrink figures, or move material to the appendix"))
+    return out
+
+
 def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]:
     store = store or RefStore(project)
-    cites, markers = scan(project.paper_dir)
+    generated = {results_tex_path(project)}
+    sources = load_sources(project.paper_dir, exclude=generated)
+    cites, markers = scan(project.paper_dir, exclude=generated)
     findings: list[Finding] = []
     findings += check_cites(project, store, cites)
     try:
@@ -180,4 +308,6 @@ def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]
     findings += check_quotes(project, store, claims)
     findings += check_bib(project, store)
     findings += check_markers(project, claims, markers)
+    findings += check_results(project, claims, markers, sources)
+    findings += check_pages(project)
     return sorted(findings, key=lambda f: (f.level != ERROR, f.file or "", f.line or 0))

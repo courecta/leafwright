@@ -15,6 +15,7 @@ from .claims import Claim, Source, append_claim, load_claims
 from .pages import QUOTE_THRESHOLD, search
 from .project import find_project, init_project
 from .refs import RefStore
+from .runs import current_runs, execute, list_runs, write_results_tex
 
 log = logging.getLogger("leafproof")
 
@@ -152,6 +153,64 @@ def cmd_claim_list(args) -> int:
     return 0
 
 
+def cmd_run(args) -> int:
+    project = find_project(args.project)
+    command = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+    run = execute(project, command, name=args.name, echo=not args.quiet)
+    path = write_results_tex(project)
+    status = "ok" if run.exit_code == 0 else f"failed (exit {run.exit_code})"
+    print(f"\nrun {run.id}: {status}, {len(run.metrics)} metric(s)", file=sys.stderr)
+    if run.exit_code == 0 and not run.metrics:
+        print("  no metrics logged: call leafproof.log_metric(name, value) in the script, "
+              "or this run can't feed the paper", file=sys.stderr)
+    for name in sorted(run.metrics):
+        print(f"  \\result{{{run.name}}}{{{name}}} = {run.display(name)}", file=sys.stderr)
+    print(f"  {project.rel(path)} updated", file=sys.stderr)
+    return run.exit_code or 0
+
+
+def cmd_results(args) -> int:
+    project = find_project(args.project)
+    path = write_results_tex(project)
+    current = current_runs(project)
+    if args.all:
+        rows = [{"id": r.id, "name": r.name, "exit_code": r.exit_code, "metrics": len(r.metrics),
+                 "current": getattr(current.get(r.name), "id", None) == r.id} for r in list_runs(project)]
+        text = "\n".join(f"{'*' if r['current'] else ' '} {r['id']:40} exit={r['exit_code']} "
+                         f"metrics={r['metrics']}" for r in rows)
+    else:
+        rows = [{"name": n, "run": r.id, "metrics": {m: r.display(m) for m in sorted(r.metrics)}}
+                for n, r in sorted(current.items())]
+        text = "\n".join(f"{r['name']} ({r['run']})\n" + "\n".join(
+            f"    {m} = {v}" for m, v in r["metrics"].items()) for r in rows)
+    _out(rows, args.json, (text or "no successful runs yet") + f"\n({project.rel(path)} regenerated)")
+    return 0
+
+
+def cmd_build(args) -> int:
+    from .build import build
+
+    project = find_project(args.project)
+    r = build(project)
+    data = {"ok": r.ok, "pdf": project.rel(r.pdf) if r.pdf else None, "pages": r.pages,
+            "main_pages": r.main_pages, "page_limit": r.page_limit, "over_limit": r.over_limit,
+            "warnings": r.warnings}
+    if args.json:
+        print(json.dumps(data, indent=2))
+    else:
+        if not r.ok:
+            print(r.log_tail)
+            print("\nbuild FAILED")
+        if r.pdf:
+            limit = f" (limit {r.page_limit})" if r.page_limit else ""
+            print(f"{data['pdf']}: {r.pages} pages, main text {r.main_pages}{limit}")
+        for w in r.warnings:
+            print(f"warning: {w}")
+        if r.over_limit:
+            print(f"OVER the page limit by {r.main_pages - r.page_limit} page(s)")
+    return 0 if r.ok and not r.over_limit else 1
+
+
 def cmd_check(args) -> int:
     findings = run_checks(find_project(args.project))
     errors = sum(f.level == ERROR for f in findings)
@@ -232,6 +291,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp = claim.add_parser("list", parents=[common], help="list claims")
     json_flag(sp)
     sp.set_defaults(func=cmd_claim_list)
+
+    sp = sub.add_parser("run", parents=[common], help="run an experiment and record it in results/",
+                        usage="leafproof run [--name NAME] -- <command> [args...]")
+    sp.add_argument("--name", help="run name the paper cites, e.g. base (default: script name)")
+    sp.add_argument("-q", "--quiet", action="store_true", help="don't echo the command's output")
+    sp.add_argument("cmd", nargs=argparse.REMAINDER)
+    sp.set_defaults(func=cmd_run)
+
+    sp = sub.add_parser("results", parents=[common], help="show current results; regenerate paper/results.tex")
+    sp.add_argument("--all", action="store_true", help="list every run, not just the current ones")
+    json_flag(sp)
+    sp.set_defaults(func=cmd_results)
+
+    sp = sub.add_parser("build", parents=[common], help="compile the paper; report pages against the limit")
+    json_flag(sp)
+    sp.set_defaults(func=cmd_build)
 
     sp = sub.add_parser("check", parents=[common], help="check the paper against its evidence")
     json_flag(sp)
