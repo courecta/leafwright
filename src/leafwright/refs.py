@@ -10,7 +10,7 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import LeafproofError
+from . import LeafwrightError
 from .arxiv import (
     ArxivMeta,
     Http,
@@ -26,7 +26,7 @@ from .fsutil import atomic_write
 from .pages import read_pages, write_pages
 from .project import BIB_HEADER, Project
 
-log = logging.getLogger("leafproof")
+log = logging.getLogger("leafwright")
 
 REFS_TXT = "refs.txt"
 
@@ -66,12 +66,12 @@ def load_refs(path: Path) -> list[Ref]:
             if not row or all(not c.strip() for c in row) or row[0].lstrip().startswith("#"):
                 continue
             if len(row) != 2:
-                raise LeafproofError(f"{path}:{n}: expected `key,url`, got {len(row)} fields")
+                raise LeafwrightError(f"{path}:{n}: expected `key,url`, got {len(row)} fields")
             key, url = (c.strip() for c in row)
             if not key or not url:
-                raise LeafproofError(f"{path}:{n}: key and url must not be empty")
+                raise LeafwrightError(f"{path}:{n}: key and url must not be empty")
             if safe_key(key) != key:
-                raise LeafproofError(f"{path}:{n}: key must be a valid filename: {key!r}")
+                raise LeafwrightError(f"{path}:{n}: key must be a valid filename: {key!r}")
             refs.append(Ref(key=key, url=url))
     return refs
 
@@ -154,13 +154,13 @@ class RefStore:
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
-            raise LeafproofError(f"{path}: invalid JSON: {e}") from e
+            raise LeafwrightError(f"{path}: invalid JSON: {e}") from e
 
     def pages(self, key: str) -> dict[int, str]:
         path = self.pages_path(key)
         if not path.exists():
-            raise LeafproofError(
-                f"no page text for {key}; run `leafproof ref sync` to rebuild it"
+            raise LeafwrightError(
+                f"no page text for {key}; run `leafwright ref sync` to rebuild it"
             )
         return read_pages(path)
 
@@ -176,9 +176,9 @@ class RefStore:
 
         arxiv_id = parse_arxiv_id(ref)
         if not arxiv_id:
-            raise LeafproofError(
+            raise LeafwrightError(
                 f"{ref!r} is not an arXiv id or URL. This version supports arXiv only; "
-                "try `leafproof ref search` to find the paper's arXiv id."
+                "try `leafwright ref search` to find the paper's arXiv id."
             )
         meta = arxiv_metadata(self.http, arxiv_id)
         key = self._unique_key(safe_key(key) if key else make_key(meta))
@@ -198,7 +198,7 @@ class RefStore:
         for suffix in "bcdefghijklmnopqrstuvwxyz":
             if key + suffix not in taken:
                 return key + suffix
-        raise LeafproofError(f"too many sources share the key {key}")
+        raise LeafwrightError(f"too many sources share the key {key}")
 
     def _materialize(self, ref: Ref, meta: ArxivMeta | None = None, force: bool = False) -> Result:
         """Make sure the PDF, metadata and page text exist for ref."""
@@ -208,14 +208,14 @@ class RefStore:
         if force or not self.meta_path(ref.key).exists():
             if meta is None:
                 if not ref.arxiv_id:
-                    raise LeafproofError(f"{ref.key}: no metadata, and {ref.url} is not an arXiv URL")
+                    raise LeafwrightError(f"{ref.key}: no metadata, and {ref.url} is not an arXiv URL")
                 meta = arxiv_metadata(self.http, ref.arxiv_id)
             atomic_write(self.meta_path(ref.key), json.dumps(meta.to_dict(), indent=2) + "\n")
             result.status = "updated"
 
         if force or not pdf.exists():
             if not ref.arxiv_id:
-                raise LeafproofError(f"{ref.key}: PDF missing and {ref.url} is not an arXiv URL")
+                raise LeafwrightError(f"{ref.key}: PDF missing and {ref.url} is not an arXiv URL")
             log.info("downloading %s", ref.key)
             download_pdf(self.http, f"https://arxiv.org/pdf/{ref.arxiv_id}", pdf)
             result.status = "updated"
@@ -236,7 +236,7 @@ class RefStore:
         for ref in self.refs():
             try:
                 results.append(self._materialize(ref, force=force))
-            except LeafproofError as e:
+            except LeafwrightError as e:
                 results.append(Result(key=ref.key, url=ref.url, status="error", notes=[str(e)]))
         self.write_bib()
         return results
@@ -244,7 +244,7 @@ class RefStore:
     def remove(self, ref: str, keep_files: bool = False) -> Result:
         found = self.find(ref)
         if not found:
-            raise LeafproofError(f"no source matches {ref!r}")
+            raise LeafwrightError(f"no source matches {ref!r}")
         _remove_row(self.list_path, found.key)
         if not keep_files:
             for p in (self.pdf_path(found.key), self.pages_path(found.key), self.meta_path(found.key)):

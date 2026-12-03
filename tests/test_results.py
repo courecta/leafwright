@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from leafproof import build as build_mod
-from leafproof import check as check_mod
-from leafproof.check import run_checks
-from leafproof.cli import main
-from leafproof.metrics import log_metric
-from leafproof.runs import current_runs, execute, render_results_tex, write_results_tex
+from leafwright import build as build_mod
+from leafwright import check as check_mod
+from leafwright.check import run_checks
+from leafwright.cli import main
+from leafwright.metrics import log_metric
+from leafwright.runs import current_runs, execute, render_results_tex, write_results_tex
 
 from conftest import write_claims, write_paper
 
@@ -18,7 +18,7 @@ SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 TRAIN = """\
 import sys
-from leafproof import log_metric
+from leafwright import log_metric
 print("training...")
 log_metric("bleu", {bleu}, fmt={fmt!r})
 log_metric("acc", 0.913)
@@ -27,7 +27,7 @@ sys.exit({exit})
 
 
 @pytest.fixture(autouse=True)
-def child_can_import_leafproof(monkeypatch):
+def child_can_import_leafwright(monkeypatch):
     monkeypatch.setenv("PYTHONPATH", SRC + os.pathsep + os.environ.get("PYTHONPATH", ""))
 
 
@@ -51,7 +51,7 @@ def test_run_is_recorded_and_feeds_results_tex(project):
     assert record["exit_code"] == 0 and record["code_fingerprint"]
     assert "training..." in (run.dir / "log.txt").read_text()
     tex = render_results_tex(project)
-    assert r"\@namedef{lpres@base@bleu}{29.1}" in tex
+    assert r"\@namedef{lwres@base@bleu}{29.1}" in tex
     assert r"\providecommand{\result}[2]" in tex
 
 
@@ -76,7 +76,7 @@ def test_unknown_command_is_recorded_as_failed(project):
 
 
 def test_log_metric_outside_a_run_is_a_noop(monkeypatch, tmp_path):
-    monkeypatch.delenv("LEAFPROOF_RUN_DIR", raising=False)
+    monkeypatch.delenv("LEAFWRIGHT_RUN_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
     log_metric("x", 1.0)
     assert list(tmp_path.iterdir()) == []
@@ -119,7 +119,7 @@ def test_hand_typed_number_in_results_table(project):
         r"Ours & \result{base}{bleu} \\",
         r"Ours (no warmup) & 27.4 \\",
         r"Transformer~\cite{vaswani2017attention} & 28.4 \\",
-        r"Baseline & 25.0 \\ % leafproof: literal",
+        r"Baseline & 25.0 \\ % leafwright: literal",
         r"\end{tabular}",
     ]))
     f = [x for x in run_checks(project) if x.rule == "number-from-macro"]

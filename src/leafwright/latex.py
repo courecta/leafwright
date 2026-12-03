@@ -75,7 +75,7 @@ _CITE_ANY_RE = re.compile(r"\\[a-zA-Z]*cite[a-zA-Z]*")
 # Decimals and percentages: the numbers a results table reports. Integers are left
 # alone (column counts, years, citation numbers would drown the signal).
 _LITERAL_RE = re.compile(r"(?<![\w.\\])\d+\.\d+(?![\w.])|(?<![\w.\\])\d+(?:\.\d+)?\s*\\%")
-LITERAL_OK = "leafproof: literal"
+LITERAL_OK = "leafwright: literal"
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,7 @@ def hand_typed_table_numbers(src: TexSource, macro: str) -> list[Literal]:
     """Decimals and percentages typed into tables that also use the results macro.
 
     A row may keep literal numbers when they are someone else's: it cites a source,
-    carries a `% claim:` marker, or says `% leafproof: literal`.
+    carries a `% claim:` marker, or says `% leafwright: literal`.
     """
     found = []
     raw_lines = src.raw_lines

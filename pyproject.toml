@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "leafproof"
+name = "leafwright"
 version = "0.1.0"
 description = "Keep an agent-written paper honest: every citation, quote and number checked against its source."
 readme = "README.md"
@@ -21,10 +21,10 @@ fast = ["pymupdf>=1.24"]
 dev = ["pytest>=8"]
 
 [project.scripts]
-leafproof = "leafproof.cli:main"
+leafwright = "leafwright.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/leafproof"]
+packages = ["src/leafwright"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

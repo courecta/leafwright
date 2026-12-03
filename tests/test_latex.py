@@ -1,4 +1,4 @@
-from leafproof.latex import scan_file
+from leafwright.latex import scan_file
 
 
 def scan_text(tmp_path, text):

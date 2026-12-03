@@ -1,4 +1,4 @@
-"""`leafproof build`: compile the paper and measure it against its page budget.
+"""`leafwright build`: compile the paper and measure it against its page budget.
 
 Output goes to .build/ at the project root, outside paper/, so build files never
 sync to Overleaf.
@@ -12,7 +12,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import LeafproofError
+from . import LeafwrightError
 from .pages import extract_pages
 from .project import Project
 
@@ -50,7 +50,7 @@ def page_limit(project: Project) -> int:
     try:
         return int(project.config.get("paper", {}).get("page_limit", 0) or 0)
     except (TypeError, ValueError):
-        raise LeafproofError("leafproof.toml: paper.page_limit must be a whole number") from None
+        raise LeafwrightError("leafwright.toml: paper.page_limit must be a whole number") from None
 
 
 def main_text_pages(page_texts: list[str]) -> int:
@@ -76,7 +76,7 @@ def compiler_command(project: Project) -> list[str]:
                 "-file-line-error", out, project.main_tex.name]
     if shutil.which("tectonic"):
         return ["tectonic", "--keep-logs", "--outdir", str(build_dir(project)), project.main_tex.name]
-    raise LeafproofError("no LaTeX compiler found: install latexmk (TeX Live) or tectonic, "
+    raise LeafwrightError("no LaTeX compiler found: install latexmk (TeX Live) or tectonic, "
                          "or compile in Overleaf")
 
 
@@ -94,7 +94,7 @@ def _log_warnings(log_text: str) -> list[str]:
 
 def build(project: Project, run=subprocess.run) -> BuildResult:
     if not project.main_tex.exists():
-        raise LeafproofError(f"{project.rel(project.main_tex)} does not exist")
+        raise LeafwrightError(f"{project.rel(project.main_tex)} does not exist")
     build_dir(project).mkdir(exist_ok=True)
     cmd = compiler_command(project)
     proc = run(cmd, cwd=project.paper_dir, capture_output=True, text=True, errors="replace")

@@ -1,4 +1,4 @@
-"""leafproof command line."""
+"""leafwright command line."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import LeafproofError, __version__
+from . import LeafwrightError, __version__
 from .arxiv import Http, arxiv_search, make_key
 from .check import ERROR, run_checks, verify_quote
 from .claims import Claim, Source, append_claim, load_claims
@@ -17,7 +17,7 @@ from .project import find_project, init_project
 from .refs import RefStore
 from .runs import current_runs, execute, list_runs, write_results_tex
 
-log = logging.getLogger("leafproof")
+log = logging.getLogger("leafwright")
 
 
 def _out(data, as_json: bool, text: str) -> None:
@@ -32,19 +32,19 @@ def cmd_init(args) -> int:
     for rel in created:
         print(f"created {rel}")
     if not created:
-        print(f"{project.root} is already a leafproof project")
+        print(f"{project.root} is already a leafwright project")
     return 0
 
 
 def cmd_ref_add(args) -> int:
     store = RefStore(find_project(args.project))
     if args.key and len(args.refs) > 1:
-        raise LeafproofError("--key works with one source at a time")
+        raise LeafwrightError("--key works with one source at a time")
     failed = 0
     for ref in args.refs:
         try:
             r = store.add(ref, key=args.key)
-        except LeafproofError as e:
+        except LeafwrightError as e:
             print(f"error  {ref}: {e}", file=sys.stderr)
             failed += 1
             continue
@@ -66,7 +66,7 @@ def cmd_ref_list(args) -> int:
             "pages_txt": store.pages_path(ref.key).exists(),
         })
     lines = [f"{'ok ' if r['pdf'] else '-- '}{r['key']:32} {r['title'][:70]}" for r in rows]
-    _out(rows, args.json, "\n".join(lines) if lines else "no sources yet; add one with `leafproof ref add`")
+    _out(rows, args.json, "\n".join(lines) if lines else "no sources yet; add one with `leafwright ref add`")
     return 0
 
 
@@ -117,7 +117,7 @@ def cmd_ref_page(args) -> int:
     store = RefStore(find_project(args.project))
     pages = store.pages(args.key)
     if args.page not in pages:
-        raise LeafproofError(f"{args.key} has pages 1-{max(pages, default=0)}")
+        raise LeafwrightError(f"{args.key} has pages 1-{max(pages, default=0)}")
     pdf = store.project.rel(store.pdf_path(args.key))
     _out({"key": args.key, "page": args.page, "pdf": pdf, "text": pages[args.page]}, args.json,
          f"--- {args.key} page {args.page} of {len(pages)} ({pdf}) ---\n{pages[args.page]}")
@@ -128,14 +128,14 @@ def cmd_claim_add(args) -> int:
     project = find_project(args.project)
     store = RefStore(project)
     if any(c.id == args.id for c in load_claims(project.claims_path)):
-        raise LeafproofError(f"claim `{args.id}` already exists in {project.rel(project.claims_path)}")
+        raise LeafwrightError(f"claim `{args.id}` already exists in {project.rel(project.claims_path)}")
     if store.find(args.key) is None:
-        raise LeafproofError(f"`{args.key}` is not in refs/refs.txt; add it with `leafproof ref add`")
+        raise LeafwrightError(f"`{args.key}` is not in refs/refs.txt; add it with `leafwright ref add`")
     v = verify_quote(store, args.key, args.page, args.quote)
     if not v.ok and not args.force:
         hint = "" if (v.problem or v.numbers_differ or v.best_score >= QUOTE_THRESHOLD) else \
-            f". Copy it from `leafproof ref page {args.key} <n>`, or pass --force"
-        raise LeafproofError(v.explain(args.key, args.page) + hint)
+            f". Copy it from `leafwright ref page {args.key} <n>`, or pass --force"
+        raise LeafwrightError(v.explain(args.key, args.page) + hint)
     append_claim(project.claims_path, Claim(id=args.id, text=args.text or "",
                                             source=Source(args.key, args.page, args.quote)))
     print(f"added claim {args.id} ({args.key} p.{args.page}, match {v.score:.0%})")
@@ -161,7 +161,7 @@ def cmd_run(args) -> int:
     status = "ok" if run.exit_code == 0 else f"failed (exit {run.exit_code})"
     print(f"\nrun {run.id}: {status}, {len(run.metrics)} metric(s)", file=sys.stderr)
     if run.exit_code == 0 and not run.metrics:
-        print("  no metrics logged: call leafproof.log_metric(name, value) in the script, "
+        print("  no metrics logged: call leafwright.log_metric(name, value) in the script, "
               "or this run can't feed the paper", file=sys.stderr)
     for name in sorted(run.metrics):
         print(f"  \\result{{{run.name}}}{{{name}}} = {run.display(name)}", file=sys.stderr)
@@ -231,12 +231,12 @@ def cmd_check(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--project", default=argparse.SUPPRESS,
-                        help="project folder (default: $LEAFPROOF_PROJECT, else search up from cwd)")
+                        help="project folder (default: $LEAFWRIGHT_PROJECT, else search up from cwd)")
     common.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS)
 
-    p = argparse.ArgumentParser(prog="leafproof", parents=[common],
+    p = argparse.ArgumentParser(prog="leafwright", parents=[common],
                                 description="A paper, its sources and its results, checked against each other.")
-    p.add_argument("--version", action="version", version=f"leafproof {__version__}")
+    p.add_argument("--version", action="version", version=f"leafwright {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     def json_flag(sp):
@@ -293,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_claim_list)
 
     sp = sub.add_parser("run", parents=[common], help="run an experiment and record it in results/",
-                        usage="leafproof run [--name NAME] -- <command> [args...]")
+                        usage="leafwright run [--name NAME] -- <command> [args...]")
     sp.add_argument("--name", help="run name the paper cites, e.g. base (default: script name)")
     sp.add_argument("-q", "--quiet", action="store_true", help="don't echo the command's output")
     sp.add_argument("cmd", nargs=argparse.REMAINDER)
@@ -321,8 +321,8 @@ def main(argv: list[str] | None = None) -> int:
                         format="%(message)s", stream=sys.stderr)
     try:
         return args.func(args)
-    except LeafproofError as e:
-        print(f"leafproof: {e}", file=sys.stderr)
+    except LeafwrightError as e:
+        print(f"leafwright: {e}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

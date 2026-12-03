@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from leafproof.arxiv import ArxivMeta, bibtex_entry, make_key, parse_arxiv_id, parse_entries
-from leafproof.claims import load_claims
-from leafproof.cli import main
+from leafwright.arxiv import ArxivMeta, bibtex_entry, make_key, parse_arxiv_id, parse_entries
+from leafwright.claims import load_claims
+from leafwright.cli import main
 
 from conftest import write_paper
 
@@ -50,9 +50,9 @@ def test_meta_roundtrip():
 
 def test_init_is_idempotent(tmp_path, capsys):
     assert main(["init", str(tmp_path / "p")]) == 0
-    assert "created leafproof.toml" in capsys.readouterr().out
+    assert "created leafwright.toml" in capsys.readouterr().out
     assert main(["init", str(tmp_path / "p")]) == 0
-    assert "already a leafproof project" in capsys.readouterr().out
+    assert "already a leafwright project" in capsys.readouterr().out
 
 
 def test_claim_add_verifies_the_quote(project, store, capsys):

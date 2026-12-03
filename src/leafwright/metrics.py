@@ -1,10 +1,10 @@
 """log_metric: the one line an experiment needs. Standard library only, so it is
 cheap to import from training code.
 
-    from leafproof import log_metric
+    from leafwright import log_metric
     log_metric("bleu_en_de", 29.13, fmt="{:.1f}")
 
-Under `leafproof run`, values land in results/<run>/metrics.json. Outside it,
+Under `leafwright run`, values land in results/<run>/metrics.json. Outside it,
 log_metric does nothing, so the script still runs on its own.
 """
 
@@ -17,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 
-RUN_DIR_ENV = "LEAFPROOF_RUN_DIR"
+RUN_DIR_ENV = "LEAFWRIGHT_RUN_DIR"
 METRICS_FILE = "metrics.json"
 _NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _warned = False
@@ -44,7 +44,7 @@ def log_metric(name: str, value, fmt: str | None = None) -> None:
     run_dir = os.environ.get(RUN_DIR_ENV)
     if not run_dir:
         if not _warned:
-            print("leafproof: not under `leafproof run`; metrics are not recorded", file=sys.stderr)
+            print("leafwright: not under `leafwright run`; metrics are not recorded", file=sys.stderr)
             _warned = True
         return
     path = Path(run_dir) / METRICS_FILE

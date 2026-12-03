@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from leafproof.arxiv import ArxivMeta
-from leafproof.pages import format_pages
-from leafproof.project import init_project
-from leafproof.refs import RefStore
+from leafwright.arxiv import ArxivMeta
+from leafwright.pages import format_pages
+from leafwright.project import init_project
+from leafwright.refs import RefStore
 
 PAGE_1 = "Attention Is All You Need\nAshish Vaswani, Noam Shazeer\nAbstract\nThe dominant sequence transduction models..."
 PAGE_7 = (

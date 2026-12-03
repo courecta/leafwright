@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from . import LeafproofError
+from . import LeafwrightError
 from .fsutil import atomic_write
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]+$")
@@ -32,14 +32,14 @@ class Claim:
 
 def _parse_source(raw, where: str) -> Source:
     if not isinstance(raw, dict):
-        raise LeafproofError(f"{where}: `source` must be a mapping with key, page, quote")
+        raise LeafwrightError(f"{where}: `source` must be a mapping with key, page, quote")
     missing = [k for k in ("key", "page", "quote") if raw.get(k) in (None, "")]
     if missing:
-        raise LeafproofError(f"{where}: source is missing {', '.join(missing)}")
+        raise LeafwrightError(f"{where}: source is missing {', '.join(missing)}")
     try:
         page = int(raw["page"])
     except (TypeError, ValueError):
-        raise LeafproofError(f"{where}: source page must be a number, got {raw['page']!r}") from None
+        raise LeafwrightError(f"{where}: source page must be a number, got {raw['page']!r}") from None
     return Source(key=str(raw["key"]), page=page, quote=str(raw["quote"]))
 
 
@@ -49,19 +49,19 @@ def load_claims(path: Path) -> list[Claim]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as e:
-        raise LeafproofError(f"{path}: invalid YAML: {e}") from e
+        raise LeafwrightError(f"{path}: invalid YAML: {e}") from e
     if data is None:
         return []
     if not isinstance(data, list):
-        raise LeafproofError(f"{path}: expected a list of claims")
+        raise LeafwrightError(f"{path}: expected a list of claims")
     claims = []
     for i, item in enumerate(data, start=1):
         where = f"{path.name} entry {i}"
         if not isinstance(item, dict) or not item.get("id"):
-            raise LeafproofError(f"{where}: each claim needs an `id`")
+            raise LeafwrightError(f"{where}: each claim needs an `id`")
         cid = str(item["id"])
         if not _ID_RE.match(cid):
-            raise LeafproofError(f"{where}: claim id {cid!r} may use only letters, digits and _ . : / -")
+            raise LeafwrightError(f"{where}: claim id {cid!r} may use only letters, digits and _ . : / -")
         source = _parse_source(item["source"], f"{where} ({cid})") if "source" in item else None
         claims.append(Claim(id=cid, text=str(item.get("text", "")), source=source,
                             result=item.get("result"), index=i))

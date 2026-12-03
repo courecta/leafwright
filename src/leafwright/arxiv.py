@@ -13,13 +13,13 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from . import LeafproofError, __version__
+from . import LeafwrightError, __version__
 from .fsutil import tmp_sibling
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_MIN_INTERVAL = 3.0  # seconds between arXiv requests, per arXiv's API terms
 ATOM = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
-USER_AGENT = f"leafproof/{__version__} (+https://arxiv.org/help/api)"
+USER_AGENT = f"leafwright/{__version__} (+https://arxiv.org/help/api)"
 
 # New-style (2007+) and old-style arXiv identifiers, with optional version.
 _NEW_ID = r"\d{4}\.\d{4,5}(?:v\d+)?"
@@ -112,7 +112,7 @@ class Http:
         try:
             return self.session.get(url, **kwargs)
         except requests.RequestException as e:
-            raise LeafproofError(f"request to {url} failed: {e}") from e
+            raise LeafwrightError(f"request to {url} failed: {e}") from e
 
 
 def parse_entries(xml_text: str) -> list[ArxivMeta]:
@@ -154,10 +154,10 @@ def _hint(resp: requests.Response) -> str:
 def arxiv_metadata(http: Http, arxiv_id: str) -> ArxivMeta:
     resp = http.get(ARXIV_API, params={"id_list": strip_version(arxiv_id)})
     if resp.status_code != 200:
-        raise LeafproofError(f"arXiv API returned HTTP {resp.status_code} for {arxiv_id}{_hint(resp)}")
+        raise LeafwrightError(f"arXiv API returned HTTP {resp.status_code} for {arxiv_id}{_hint(resp)}")
     entries = parse_entries(resp.text)
     if not entries:
-        raise LeafproofError(f"arXiv has no paper with id {arxiv_id}")
+        raise LeafwrightError(f"arXiv has no paper with id {arxiv_id}")
     return entries[0]
 
 
@@ -170,7 +170,7 @@ def arxiv_search(http: Http, query: str, limit: int = 10) -> list[ArxivMeta]:
                 "sortBy": "relevance"},
     )
     if resp.status_code != 200:
-        raise LeafproofError(f"arXiv search returned HTTP {resp.status_code}{_hint(resp)}")
+        raise LeafwrightError(f"arXiv search returned HTTP {resp.status_code}{_hint(resp)}")
     return parse_entries(resp.text)
 
 
@@ -217,14 +217,14 @@ def download_pdf(http: Http, url: str, out_path: Path) -> None:
     try:
         with http.get(url, stream=True) as resp:
             if resp.status_code != 200:
-                raise LeafproofError(f"download failed: HTTP {resp.status_code} for {url}{_hint(resp)}")
+                raise LeafwrightError(f"download failed: HTTP {resp.status_code} for {url}{_hint(resp)}")
             with tmp.open("wb") as f:
                 for chunk in resp.iter_content(chunk_size=1024 * 1024):
                     if chunk:
                         f.write(chunk)
         with tmp.open("rb") as f:
             if f.read(4) != b"%PDF":
-                raise LeafproofError(f"{url} did not return a PDF")
+                raise LeafwrightError(f"{url} did not return a PDF")
         tmp.replace(out_path)
     except BaseException:
         tmp.unlink(missing_ok=True)

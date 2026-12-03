@@ -1,4 +1,4 @@
-from leafproof.check import run_checks
+from leafwright.check import run_checks
 
 from conftest import write_claims, write_paper
 

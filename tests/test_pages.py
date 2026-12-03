@@ -1,4 +1,4 @@
-from leafproof.pages import (
+from leafwright.pages import (
     format_pages,
     locate,
     normalize,
