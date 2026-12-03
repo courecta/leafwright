@@ -37,6 +37,7 @@ def _crossref_metadata(doi: str, client: HttpClient) -> dict[str, Any]:
         "venue": (message.get("container-title") or [""])[0],
         "doi": doi,
         "license": ((message.get("license") or [{}])[0].get("URL")),
+        "type": message.get("type"),  # journal-article, proceedings-article, posted-content...
     }
 
 

@@ -26,7 +26,9 @@ leafwright keeps a research paper tied to its evidence. Work in a leafwright pro
 (leafwright.toml at its root; call `init` if there is none).
 
 Rules:
-- Cite only sources in the project: find them with ref_search, add them with ref_add.
+- Cite only sources in the project: find them with ref_search, add them with ref_add
+  (arXiv id, DOI, OpenReview/proceedings URL, or exact title). Supplement pages are S1,
+  S2, ...; cite them as \\cite[Supp.~p.~3]{key}.
 - Never state a fact about a paper from memory. Find it with ref_find, read the page with
   ref_page (look at the image for figures and tables), then record it with claim_add,
   copying the quote exactly from that page, enough to contain every number you will
@@ -79,15 +81,18 @@ def create_server(root: str | Path | None = None):
         return api.init(base, overleaf=overleaf_project_id)
 
     @tool(ToolAnnotations(read_only_hint=True, open_world_hint=True))
-    def ref_search(query: str, limit: int = 8) -> list[dict]:
-        """Search arXiv. Plain words search everything; arXiv syntax (ti:, au:, cat:) works too.
-        Returns arxiv_id, the key ref_add would use, title, year, authors and abstract."""
-        return api.ref_search(query, limit=limit)
+    def ref_search(query: str, limit: int = 8, source: str = "openalex") -> list[dict]:
+        """Search for papers. source: openalex (default; every venue, with citation counts),
+        arxiv (preprints, with abstracts; arXiv syntax like ti: au: works), or
+        semanticscholar (needs an API key). Each result's `ref` is what to pass to ref_add."""
+        return api.ref_search(query, limit=limit, source=source)
 
     @tool()
     def ref_add(ref: str, key: str = "") -> dict:
-        """Add a source by arXiv id or URL: downloads the PDF, indexes its pages, updates
-        refs.bib. Idempotent. Returns its key; cite it as \\cite{key}."""
+        """Add a source: an arXiv id or URL, a DOI, an OpenReview or proceedings URL
+        (NeurIPS, ICML/PMLR, ACL, CVF, JMLR), or an exact title. Downloads the PDF and,
+        when published, the supplementary material (pages S1, S2, ...); indexes the pages;
+        updates refs.bib with the published venue. Idempotent. Cite it as \\cite{key}."""
         return api.ref_add(project(), ref, key=key or None)
 
     @tool(read_only)
@@ -101,9 +106,10 @@ def create_server(root: str | Path | None = None):
         return api.ref_remove(project(), ref, keep_files=keep_files)
 
     @tool()
-    def ref_sync(force: bool = False) -> list[dict]:
-        """Fetch any missing PDFs or page text and regenerate refs.bib."""
-        return api.ref_sync(project(), force=force)
+    def ref_sync(force: bool = False, refresh: bool = False) -> list[dict]:
+        """Fetch any missing PDFs, supplements or page text and regenerate refs.bib.
+        refresh: look every paper up again (venue, supplement) without re-downloading it."""
+        return api.ref_sync(project(), force=force, refresh=refresh)
 
     @tool(read_only)
     def ref_find(text: str, key: str = "", limit: int = 20) -> list[dict]:
@@ -112,15 +118,16 @@ def create_server(root: str | Path | None = None):
         return api.ref_find(project(), text, key=key or None, limit=limit)
 
     @tool(read_only, structured=False)
-    def ref_page(key: str, page: int, image: bool = True) -> list:
+    def ref_page(key: str, page: int | str, image: bool = True) -> list:
         """One page of a source: its text (copy quotes from here) and, when available, an
         image of the page (read figures, tables and equations from the image).
-        Pages are PDF pages counting from 1, as ref_find reports them."""
+        page is a PDF page counting from 1, or "S3" for page 3 of the supplementary
+        material, as ref_find reports them."""
         proj = project()
         data = api.ref_page(proj, key, page)
         out: list = [json.dumps(data, ensure_ascii=False)]
         if image:
-            png = render_page(proj.root / data["pdf"], page)
+            png = render_page(proj.root / data["pdf"], data["pdf_page"])
             if png:
                 out.append(Image(data=png, format="png"))
             else:
@@ -128,12 +135,12 @@ def create_server(root: str | Path | None = None):
         return out
 
     @tool()
-    def claim_add(id: str, text: str = "", key: str = "", page: int = 0, quote: str = "",
+    def claim_add(id: str, text: str = "", key: str = "", page: int | str = 0, quote: str = "",
                   run: str = "", metric: str = "") -> dict:
         """Record a claim and its evidence, verified on the spot.
 
-        About a paper: key, page and quote (copied exactly from ref_page; numbers must
-        match). About our results: run and metric. Returns the LaTeX to write; end the
+        About a paper: key, page (7, or "S3" for the supplement) and quote (copied
+        exactly from ref_page; numbers must match). About our results: run and metric. Returns the LaTeX to write; end the
         sentence's line with `% claim: <id>`."""
         return api.claim_add(project(), id, text=text, key=key or None, page=page or None,
                              quote=quote or None, run=run or None, metric=metric or None)

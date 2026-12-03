@@ -15,7 +15,11 @@ tools when you have them; otherwise the same commands exist on the command line.
 ## Rules
 
 1. **Cite only sources in `refs/`.** Find papers with `ref_search` and add them with
-   `ref_add` (arXiv ids or URLs). Cite them by key: `\cite{vaswani2017attention}`.
+   `ref_add`: an arXiv id, a DOI, an OpenReview or proceedings URL (NeurIPS, ICML/PMLR,
+   ACL, CVF, JMLR), or an exact title. Cite them by key: `\cite{vaswani2017attention}`.
+   Supplementary material is fetched when the venue publishes it: its pages are `S1`,
+   `S2`, ... (appendices, hyperparameters, extra results often live there). A paywalled
+   paper with no open copy needs the PDF from the user: `ref add <ref> --pdf <file>`.
 2. **Never state a fact about a paper from memory.** Not a number, a setting, a
    result, a definition. Instead:
    1. `ref_find` words you expect on the page, to get the key and page. Search with
@@ -30,7 +34,8 @@ tools when you have them; otherwise the same commands exist on the command line.
       contain every number your sentence will state.
    4. Write the sentence citing that page, and end its line with the claim id:
       `... reaches 28.4 BLEU~\cite[p.~8]{vaswani2017attention}. % claim: t-bleu`
-      A sentence backed by several claims: `% claim: t-bleu, t-data`.
+      A sentence backed by several claims: `% claim: t-bleu, t-data`. A supplement
+      page is cited as `\cite[Supp.~p.~3]{key}` (claim page `S3`).
    If the page doesn't say what you remembered, the page wins: change the sentence.
 3. **Every number about our own work comes from a run.** The script logs what the
    paper reports, `from leafwright import log_metric; log_metric("acc", acc)`, and runs
@@ -66,8 +71,8 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 
 | Task | MCP tool | Command line |
 | --- | --- | --- |
-| Find papers | `ref_search` | `leafwright ref search "<query>"` |
-| Add a paper | `ref_add` | `leafwright ref add <arxiv id or url>` |
+| Find papers | `ref_search` | `leafwright ref search "<query>" [--source arxiv]` |
+| Add a paper | `ref_add` | `leafwright ref add <arxiv id, DOI, URL or title>` |
 | Find words in sources | `ref_find` | `leafwright ref find "<words>" [--key K]` |
 | Read a page | `ref_page` | `leafwright ref page <key> <n> [--image]` |
 | Record a claim | `claim_add` | `leafwright claim add <id> --key K --page N --quote "..."` or `--run R --metric M` |
@@ -76,7 +81,10 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 | Compile, count pages | `build` | `leafwright build` |
 | Check everything | `check` | `leafwright check [--json]` |
 
-Pages are PDF pages counted from 1, which may differ from the numbers printed on them.
+Pages are pages of the PDF in `refs/`, counted from 1; they may differ from the numbers
+printed on them, and from the published version when the PDF is the arXiv preprint
+(refs.bib still cites the published venue). Some PDFs carry line numbers, which show up
+in the page text: leave them out of quotes.
 Quotes may differ from the page in spacing, case and hyphenation, but numbers must match
 exactly. Runs longer than ten minutes should be started from a shell, not the `run` tool.
 """

@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 def parse_citation_meta(html_text: str, base_url: str) -> dict[str, Any]:
     """Extract Highwire citation tags, OpenGraph, and JSON-LD scholarly metadata."""
-    soup = BeautifulSoup(html_text, "lxml")
+    soup = BeautifulSoup(html_text, "html.parser")
     meta: dict[str, Any] = {}
 
     def _content(name: str) -> str | None:

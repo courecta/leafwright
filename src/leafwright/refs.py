@@ -11,20 +11,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import LeafwrightError
-from .arxiv import (
-    ArxivMeta,
-    Http,
-    arxiv_metadata,
-    bibtex_entry,
-    download_pdf,
-    make_key,
-    parse_arxiv_id,
-    safe_key,
-    strip_version,
-)
+from .arxiv import Http, parse_arxiv_id, strip_version
+from .bib import bibtex, make_key, safe_key
 from .fsutil import atomic_write
-from .pages import read_pages, write_pages
+from .pages import Page, is_supp, read_pages, write_pages
 from .project import BIB_HEADER, Project
+from .sources import supplements
+from .sources.errors import SourceError
+from .sources.http import HttpClient
+from .sources.lookup import Found, find_source
+from .sources.openalex import normalize_title
 
 log = logging.getLogger("leafwright")
 
@@ -50,10 +46,24 @@ class Result:
     status: str = ""
     pdf: str | None = None
     pages: int | None = None
+    supp_pages: int | None = None
     notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {k: v for k, v in self.__dict__.items() if v not in (None, [], "")}
+
+
+def _fingerprint(ref: str) -> str | None:
+    """A stable identity for a DOI or paper URL, so two spellings match."""
+    from .sources.identity import build_identity
+
+    ref = ref.strip()
+    if not ref or not (ref.startswith(("http://", "https://", "10."))):
+        return None
+    try:
+        return build_identity(ref).fingerprint
+    except Exception:
+        return None
 
 
 def load_refs(path: Path) -> list[Ref]:
@@ -106,6 +116,7 @@ class RefStore:
         self.project = project
         self.dir = project.refs_dir
         self._http = http
+        self._client: HttpClient | None = None
 
     @property
     def http(self) -> Http:
@@ -128,6 +139,16 @@ class RefStore:
     def meta_path(self, key: str) -> Path:
         return self.dir / f"{key}.meta.json"
 
+    def supp_pdf_path(self, key: str) -> Path:
+        return self.dir / f"{key}.supp.pdf"
+
+    def supp_pages_path(self, key: str) -> Path:
+        return self.dir / f"{key}.supp.pages.txt"
+
+    def pdf_for(self, key: str, page: Page) -> Path:
+        """The PDF a page label lives in: 7 -> <key>.pdf, "S3" -> <key>.supp.pdf."""
+        return self.supp_pdf_path(key) if is_supp(page) else self.pdf_path(key)
+
     # -- reading ------------------------------------------------------------
 
     def refs(self) -> list[Ref]:
@@ -137,13 +158,25 @@ class RefStore:
         return {r.key for r in self.refs()}
 
     def find(self, ref: str) -> Ref | None:
-        """Match by key, or by arXiv id ignoring version."""
+        """Match by key; by arXiv id ignoring version; by DOI or URL; or by exact title."""
         ref = ref.strip()
         wanted = parse_arxiv_id(ref)
+        fingerprint = _fingerprint(ref)
+        title = normalize_title(ref)
         for r in self.refs():
             if r.key == ref:
                 return r
             if wanted and r.arxiv_id and strip_version(r.arxiv_id) == strip_version(wanted):
+                return r
+            if fingerprint and fingerprint == _fingerprint(r.url):
+                return r
+            meta = self.meta(r.key) or {}
+            if wanted and meta.get("arxiv_id") and strip_version(meta["arxiv_id"]) == strip_version(wanted):
+                return r
+            doi = (meta.get("doi") or "").lower()
+            if doi and doi in ref.lower():
+                return r
+            if len(title) > 15 and normalize_title(meta.get("title") or "") == title:
                 return r
         return None
 
@@ -156,40 +189,73 @@ class RefStore:
         except json.JSONDecodeError as e:
             raise LeafwrightError(f"{path}: invalid JSON: {e}") from e
 
-    def pages(self, key: str) -> dict[int, str]:
+    def pages(self, key: str) -> dict:
+        """Page label -> text: 1, 2, ... for the paper, "S1", "S2", ... for its supplement."""
         path = self.pages_path(key)
         if not path.exists():
             raise LeafwrightError(
                 f"no page text for {key}; run `leafwright ref sync` to rebuild it"
             )
-        return read_pages(path)
+        pages: dict = dict(read_pages(path))
+        supp = self.supp_pages_path(key)
+        if supp.exists():
+            pages.update({f"S{n}": text for n, text in read_pages(supp).items()})
+        return pages
 
     # -- writing ------------------------------------------------------------
 
-    def add(self, ref: str, key: str | None = None) -> Result:
-        """Add a source. Idempotent: an existing key or arXiv id is re-materialized."""
+    @property
+    def client(self) -> HttpClient:
+        if self._client is None:
+            self._client = HttpClient()
+        return self._client
+
+    def lookup(self, ref: str) -> Found:
+        return find_source(ref, self.client, self.http)
+
+    def add(self, ref: str, key: str | None = None, pdf: Path | None = None) -> Result:
+        """Add a source: arXiv id or URL, DOI, OpenReview or proceedings URL, or an exact
+        title. Idempotent. With pdf, use that local file (a paywalled paper you have)."""
         existing = self.find(key or ref) or (self.find(ref) if key else None)
         if existing:
+            if pdf:
+                self._use_local_pdf(existing.key, pdf)
             result = self._materialize(existing)
             result.status = "exists" if result.status == "ok" else result.status
             return result
 
-        arxiv_id = parse_arxiv_id(ref)
-        if not arxiv_id:
-            raise LeafwrightError(
-                f"{ref!r} is not an arXiv id or URL. This version supports arXiv only; "
-                "try `leafwright ref search` to find the paper's arXiv id."
-            )
-        meta = arxiv_metadata(self.http, arxiv_id)
-        key = self._unique_key(safe_key(key) if key else make_key(meta))
-        new = Ref(key=key, url=meta.abs_url)
-
+        found = self.lookup(ref)
+        meta = found.meta
+        # The same paper under another name (a title, the DOI of an arXiv paper...)?
+        again = self.find(found.url) or (self.find(meta["arxiv_id"]) if meta.get("arxiv_id") else None)
+        if again:
+            result = self._materialize(again)
+            result.status = "exists"
+            result.notes.append(f"{ref} is {again.key}, already in refs.txt")
+            return result
+        key = self._unique_key(safe_key(key) if key else make_key(meta.get("title", ""), meta.get("authors", []),
+                                                                     meta.get("year")))
+        new = Ref(key=key, url=found.url)
+        if pdf:
+            self._use_local_pdf(key, pdf)
         # Download before recording, so refs.txt never lists a paper we failed to get.
-        result = self._materialize(new, meta=meta)
+        try:
+            result = self._materialize(new, found=found)
+        except LeafwrightError:
+            for p in self._files(key):
+                p.unlink(missing_ok=True)
+            raise
         _append_row(self.list_path, new)
         self.write_bib()
         result.status = "added"
+        result.notes = found.notes + result.notes
         return result
+
+    def _use_local_pdf(self, key: str, pdf: Path) -> None:
+        data = Path(pdf).expanduser().read_bytes()
+        if not data.startswith(b"%PDF"):
+            raise LeafwrightError(f"{pdf} is not a PDF")
+        atomic_write(self.pdf_path(key), data)
 
     def _unique_key(self, key: str) -> str:
         taken = self.keys()
@@ -200,46 +266,95 @@ class RefStore:
                 return key + suffix
         raise LeafwrightError(f"too many sources share the key {key}")
 
-    def _materialize(self, ref: Ref, meta: ArxivMeta | None = None, force: bool = False) -> Result:
-        """Make sure the PDF, metadata and page text exist for ref."""
+    def _download_pdf(self, urls: list[str], out: Path) -> str:
+        """Try each URL; return the one that gave a PDF."""
+        errors = []
+        for url in urls:
+            log.info("downloading %s", url)
+            tmp = out.with_suffix(".download")
+            try:
+                self.client.download(url, tmp, expect_pdf=True, retries=1)
+                tmp.replace(out)
+                return url
+            except SourceError as e:
+                tmp.unlink(missing_ok=True)
+                errors.append(f"{url}: {e}")
+        tried = "; ".join(errors) or "no open-access PDF link was found"
+        raise LeafwrightError(f"couldn't download a PDF ({tried}). If you have the paper, add it with "
+                              f"`ref add <ref> --pdf <file>`")
+
+    def _materialize(self, ref: Ref, found: Found | None = None, force: bool = False,
+                     refresh: bool = False) -> Result:
+        """Make sure the PDF, metadata, page text and supplement exist for ref.
+
+        force: download everything again. refresh: look the paper up again (venue,
+        supplement) but keep the PDF, so page numbers don't move.
+        """
         result = Result(key=ref.key, url=ref.url, status="ok")
         pdf = self.pdf_path(ref.key)
+        old = self.meta(ref.key) or {}
 
-        if force or not self.meta_path(ref.key).exists():
-            if meta is None:
-                if not ref.arxiv_id:
-                    raise LeafwrightError(f"{ref.key}: no metadata, and {ref.url} is not an arXiv URL")
-                meta = arxiv_metadata(self.http, ref.arxiv_id)
-            atomic_write(self.meta_path(ref.key), json.dumps(meta.to_dict(), indent=2) + "\n")
-            result.status = "updated"
+        if found is None and (force or refresh or not old or not pdf.exists()):
+            found = self.lookup(ref.url)
+        if found is not None:
+            meta = {**found.meta}
+            for keep in ("pdf_url", "supplement"):  # facts about our files, not the paper
+                if keep in old and not force:
+                    meta.setdefault(keep, old[keep])
+            if force:
+                meta.pop("supplement", None)
+            if meta != old:
+                result.status = "updated"
+        else:
+            meta = old
 
         if force or not pdf.exists():
-            if not ref.arxiv_id:
-                raise LeafwrightError(f"{ref.key}: PDF missing and {ref.url} is not an arXiv URL")
-            log.info("downloading %s", ref.key)
-            download_pdf(self.http, f"https://arxiv.org/pdf/{ref.arxiv_id}", pdf)
+            meta["pdf_url"] = self._download_pdf(found.pdf_urls if found else [], pdf)
             result.status = "updated"
         result.pdf = self.project.rel(pdf)
+        result.pages = self._index(pdf, self.pages_path(ref.key), force, result)
 
-        pages_path = self.pages_path(ref.key)
-        if force or not pages_path.exists() or pages_path.stat().st_mtime < pdf.stat().st_mtime:
-            try:
-                result.pages = write_pages(pdf, pages_path)
-            except Exception as e:  # a bad text layer must not lose the download
-                result.notes.append(f"page text failed: {e}")
-        else:
-            result.pages = len(read_pages(pages_path))
+        # The supplement: looked for once per lookup; a missing one isn't an error.
+        supp_pdf = self.supp_pdf_path(ref.key)
+        record = meta.get("supplement")
+        if found is not None and (force or record is None or record.get("status") == "failed"
+                                  or (record.get("status") == "ok" and not supp_pdf.exists())):
+            record = supplements.fetch(self.client, found.supp_candidates, supp_pdf) if found.supp_candidates \
+                else {"status": "none"}
+            meta["supplement"] = record
+            if record["status"] == "ok":
+                result.status = "updated"
+            elif record["status"] in ("failed", "not-pdf"):
+                result.notes.append(f"supplement {record['status']}: {record.get('url') or ', '.join(record.get('tried', []))}")
+        if supp_pdf.exists():
+            result.supp_pages = self._index(supp_pdf, self.supp_pages_path(ref.key), force, result)
+
+        if meta != old:
+            atomic_write(self.meta_path(ref.key), json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
         return result
 
-    def sync(self, force: bool = False) -> list[Result]:
+    def _index(self, pdf: Path, out: Path, force: bool, result: Result) -> int | None:
+        if force or not out.exists() or out.stat().st_mtime < pdf.stat().st_mtime:
+            try:
+                return write_pages(pdf, out)
+            except Exception as e:  # a bad text layer must not lose the download
+                result.notes.append(f"page text failed for {pdf.name}: {e}")
+                return None
+        return len(read_pages(out))
+
+    def sync(self, force: bool = False, refresh: bool = False) -> list[Result]:
         results = []
         for ref in self.refs():
             try:
-                results.append(self._materialize(ref, force=force))
+                results.append(self._materialize(ref, force=force, refresh=refresh))
             except LeafwrightError as e:
                 results.append(Result(key=ref.key, url=ref.url, status="error", notes=[str(e)]))
         self.write_bib()
         return results
+
+    def _files(self, key: str) -> list[Path]:
+        return [self.pdf_path(key), self.pages_path(key), self.meta_path(key),
+                self.supp_pdf_path(key), self.supp_pages_path(key)]
 
     def remove(self, ref: str, keep_files: bool = False) -> Result:
         found = self.find(ref)
@@ -247,7 +362,7 @@ class RefStore:
             raise LeafwrightError(f"no source matches {ref!r}")
         _remove_row(self.list_path, found.key)
         if not keep_files:
-            for p in (self.pdf_path(found.key), self.pages_path(found.key), self.meta_path(found.key)):
+            for p in self._files(found.key):
                 p.unlink(missing_ok=True)
         self.write_bib()
         return Result(key=found.key, url=found.url, status="removed")
@@ -261,7 +376,7 @@ class RefStore:
             meta = self.meta(ref.key)
             if meta is None:
                 continue  # reported by check; sync fetches it
-            entries.append(bibtex_entry(ref.key, ArxivMeta.from_dict(meta)))
+            entries.append(bibtex(ref.key, meta))
         return BIB_HEADER + "\n".join(entries)
 
     def write_bib(self) -> None:

@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from leafwright.arxiv import ArxivMeta, bibtex_entry, make_key, parse_arxiv_id, parse_entries
+from leafwright.arxiv import make_key, parse_arxiv_id, parse_entries
+from leafwright.bib import bibtex
 from leafwright.claims import load_claims
 from leafwright.cli import main
 
@@ -39,13 +40,10 @@ def test_parse_entries_and_key():
     assert meta.arxiv_id == "1706.03762"
     assert meta.title == "Attention Is All You Need"
     assert make_key(meta) == "vaswani2017attention"
-    bib = bibtex_entry("vaswani2017attention", meta)
+    bib = bibtex("vaswani2017attention", meta.to_dict())
     assert bib.startswith("@misc{vaswani2017attention,") and "eprint = {1706.03762}" in bib
 
 
-def test_meta_roundtrip():
-    (meta,) = parse_entries(ATOM)
-    assert ArxivMeta.from_dict(json.loads(json.dumps(meta.to_dict()))) == meta
 
 
 def test_init_is_idempotent(tmp_path, capsys):
@@ -96,8 +94,3 @@ def test_ref_find_and_page(project, store, capsys):
     assert "vaswani2017attention p.7" in capsys.readouterr().out
     assert main(["ref", "page", "vaswani2017attention", "7", "--project", str(project.root)]) == 0
     assert "5.3 Optimizer" in capsys.readouterr().out
-
-
-def test_non_arxiv_ref_gives_a_clear_error(project, capsys):
-    assert main(["ref", "add", "Attention is all you need", "--project", str(project.root)]) == 1
-    assert "arXiv only" in capsys.readouterr().err

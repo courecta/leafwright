@@ -6,7 +6,6 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
@@ -14,7 +13,6 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from . import LeafwrightError, __version__
-from .fsutil import tmp_sibling
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_MIN_INTERVAL = 3.0  # seconds between arXiv requests, per arXiv's API terms
@@ -27,11 +25,6 @@ _OLD_ID = r"[a-z][a-z.-]*/\d{7}(?:v\d+)?"
 _ID_RE = re.compile(rf"^(?:{_NEW_ID}|{_OLD_ID})$", re.IGNORECASE)
 _URL_ID_RE = re.compile(rf"arxiv\.org/(?:abs|pdf|html)/({_NEW_ID}|{_OLD_ID})", re.IGNORECASE)
 
-_STOPWORDS = {
-    "a", "an", "the", "on", "of", "for", "to", "in", "and", "with", "is",
-    "are", "via", "from", "by", "at", "towards", "toward", "how", "what",
-    "why", "when", "do", "does", "can", "we",
-}
 
 
 @dataclass
@@ -56,11 +49,6 @@ class ArxivMeta:
     def to_dict(self) -> dict:
         return {"source": "arxiv", **asdict(self)}
 
-    @classmethod
-    def from_dict(cls, d: dict) -> "ArxivMeta":
-        fields = {k: d.get(k, "") for k in cls.__dataclass_fields__}
-        fields["authors"] = list(d.get("authors") or [])
-        return cls(**fields)
 
 
 def parse_arxiv_id(ref: str) -> str | None:
@@ -174,58 +162,8 @@ def arxiv_search(http: Http, query: str, limit: int = 10) -> list[ArxivMeta]:
     return parse_entries(resp.text)
 
 
-def safe_key(value: str) -> str:
-    value = re.sub(r"[^a-zA-Z0-9._-]+", "-", value.strip())
-    value = re.sub(r"-+", "-", value)
-    return value.strip("-") or "paper"
-
-
 def make_key(meta: ArxivMeta) -> str:
     """BibTeX-style key: <first author surname><year><first title word>."""
-    surname = meta.authors[0].split()[-1] if meta.authors else "anon"
-    words = re.findall(r"[A-Za-z0-9]+", meta.title)
-    word = next((w for w in words if w.lower() not in _STOPWORDS), "paper")
-    surname = re.sub(r"[^a-z]", "", surname.lower()) or "anon"
-    return safe_key(f"{surname}{meta.year}{word.lower()}")
+    from .bib import make_key as _make_key
 
-
-def _bib_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-
-
-def bibtex_entry(key: str, meta: ArxivMeta) -> str:
-    fields = [
-        ("title", "{" + _bib_escape(meta.title) + "}"),
-        ("author", " and ".join(_bib_escape(a) for a in meta.authors)),
-        ("year", meta.year),
-        ("eprint", meta.arxiv_id),
-        ("archivePrefix", "arXiv"),
-        ("primaryClass", meta.primary_category),
-        ("url", meta.abs_url),
-    ]
-    if meta.doi:
-        fields.append(("doi", meta.doi))
-    if meta.journal_ref:
-        fields.append(("note", _bib_escape(meta.journal_ref)))
-    body = ",\n".join(f"  {name} = {{{value}}}" for name, value in fields if value)
-    return f"@misc{{{key},\n{body}\n}}\n"
-
-
-def download_pdf(http: Http, url: str, out_path: Path) -> None:
-    """Download to out_path atomically; refuse anything that is not a PDF."""
-    tmp = tmp_sibling(out_path)
-    try:
-        with http.get(url, stream=True) as resp:
-            if resp.status_code != 200:
-                raise LeafwrightError(f"download failed: HTTP {resp.status_code} for {url}{_hint(resp)}")
-            with tmp.open("wb") as f:
-                for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                    if chunk:
-                        f.write(chunk)
-        with tmp.open("rb") as f:
-            if f.read(4) != b"%PDF":
-                raise LeafwrightError(f"{url} did not return a PDF")
-        tmp.replace(out_path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    return _make_key(meta.title, meta.authors, meta.year)

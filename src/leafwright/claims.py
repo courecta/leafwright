@@ -17,7 +17,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]+$")
 @dataclass
 class Source:
     key: str
-    page: int
+    page: int | str  # 7 for the paper, "S3" for its supplement
     quote: str
 
 
@@ -36,10 +36,12 @@ def _parse_source(raw, where: str) -> Source:
     missing = [k for k in ("key", "page", "quote") if raw.get(k) in (None, "")]
     if missing:
         raise LeafwrightError(f"{where}: source is missing {', '.join(missing)}")
+    from .pages import parse_page
+
     try:
-        page = int(raw["page"])
-    except (TypeError, ValueError):
-        raise LeafwrightError(f"{where}: source page must be a number, got {raw['page']!r}") from None
+        page = parse_page(raw["page"])
+    except ValueError as e:
+        raise LeafwrightError(f"{where}: {e}") from None
     return Source(key=str(raw["key"]), page=page, quote=str(raw["quote"]))
 
 

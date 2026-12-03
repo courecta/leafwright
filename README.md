@@ -8,15 +8,15 @@ It targets the failure strong models still have: not inventing papers, but
 misremembering a detail from an appendix or a table. The agent copies a quote from the
 page while it writes, and leafwright verifies the quote is really there.
 
-Status: milestones 1-3 of the [design doc](https://claude.ai/artifact/6dbHBZvGUfyvX7hRzgLscm).
-Sources are arXiv-only for now; more sources and Overleaf sync come next.
+Status: milestones 1-4 of the [design doc](https://claude.ai/artifact/6dbHBZvGUfyvX7hRzgLscm).
+Overleaf sync through leafwright comes next.
 
 ## What's in this repo
 
 | Path | What | Language | License |
 | --- | --- | --- | --- |
 | `src/leafwright/` | The `leafwright` CLI: sources, claims, runs, build, check | Python | MIT |
-| `src/leafwright/sources/` | Resolvers for DOIs, OpenReview, PubMed Central, proceedings pages; Semantic Scholar search and citations. From paperfetch; not yet wired into `ref add` (milestone 4) | Python | MIT |
+| `src/leafwright/sources/` | Finding papers beyond arXiv: DOI, OpenReview and proceedings resolvers (from paperfetch), OpenAlex search and venues, supplementary material | Python | MIT |
 | `skills/leafwright/` | Agent skill (SKILL.md) with the working rules; `init` writes the same text into each project as AGENTS.md | Markdown | MIT |
 | `wireleaf/` | `olsyncd`, the Overleaf live-sync daemon that keeps `paper/` in sync with an Overleaf project. See [wireleaf/README.md](wireleaf/README.md) | TypeScript | AGPL-3.0 |
 
@@ -94,12 +94,37 @@ leafwright check            # human-readable; exit code 1 on errors
 leafwright check --json     # for agents
 ```
 
+## Sources
+
+`ref add` takes an arXiv id or URL, a DOI, an OpenReview or proceedings URL (NeurIPS,
+ICML/PMLR, ACL Anthology, CVF, JMLR), a bioRxiv/PMC link, or an exact title (matched
+through OpenAlex; anything less than an exact match lists candidates instead of guessing).
+
+- **The PDF** comes from the best open copy. For a DOI that is often the arXiv preprint,
+  because publisher sites block downloads. Page numbers refer to the PDF in `refs/`.
+- **The venue**: for arXiv papers, OpenAlex finds the published version (NeurIPS, ICML...)
+  and `refs.bib` cites it as `@inproceedings` with the proceedings' own name, keeping the
+  eprint fields. Papers whose published version OpenAlex keeps as a separate record stay
+  `@misc`; add them by DOI to cite the venue.
+- **Supplementary material** is fetched when the venue publishes it (NeurIPS, PMLR, CVF,
+  ACL, OpenReview), as `refs/<key>.supp.pdf`; from a zip, its largest PDF. Its pages are
+  `S1`, `S2`, ... everywhere: `ref find`, `ref page <key> S3`, claims (`page: S3`), and
+  citations (`\cite[Supp.~p.~3]{key}`).
+- **Paywalled papers**: `ref add <doi> --pdf <file>` uses a PDF you have.
+- **Search**: `ref search` uses OpenAlex (all venues, citation counts); `--source arxiv`
+  and `--source semanticscholar` (set `LEAFWRIGHT_S2_API_KEY`) also work.
+
+Upgrading a project from an earlier leafwright: `leafwright ref sync --refresh` looks every
+paper up again for venues and supplements, keeps the PDFs (so claims keep their pages),
+and regenerates `refs.bib`.
+
 ## Layout
 
 ```
 leafwright.toml
 paper/        main.tex, refs.bib and results.tex (both generated: don't edit)
-refs/         refs.txt (key,url: the source of truth), <key>.pdf, <key>.pages.txt, <key>.meta.json
+refs/         refs.txt (key,url: the source of truth), <key>.pdf, <key>.pages.txt, <key>.meta.json,
+              <key>.supp.pdf and <key>.supp.pages.txt when there is supplementary material
 notes/        claims.yaml
 code/         experiments
 results/      <run-id>/run.json (command, code fingerprint, git, exit code), metrics.json, log.txt
@@ -122,6 +147,7 @@ are PDF pages counted from 1, not the numbers printed on the page.
 | quote-on-page | error | a claim's quote isn't on its stated page (or is under 12 characters) |
 | quote-nearby | warning | the quote is found, but on a different page; the right page is suggested |
 | bib-generated | error | `paper/refs.bib` differs from what `refs.txt` produces |
+| supp-fetched | warning | a cited paper's supplementary material exists but isn't on disk |
 | claim-marked | error / warning | a `% claim:` id has no entry or ids repeat (error); an entry is never marked (warning) |
 | sentence-matches-claim | error | a claimed sentence states a number that none of its claims' quotes contain |
 | cite-matches-claim | error | a claimed sentence doesn't cite the claim's source, or cites it at a different page |
@@ -152,10 +178,11 @@ exactly**: "a BLEU score of 41.8" fails against a page that says 41.0.
 
 ```
 leafwright init [dir] [--overleaf ID]
-leafwright ref add <arxiv id|url>... [--key KEY]
-leafwright ref list | remove <key> | sync [--force]
-leafwright ref search <query> | find <text> [--key KEY] | page <key> <n>
-leafwright claim add <id> --key K --page N --quote Q [--text T] [--force]
+leafwright ref add <arxiv id|doi|url|title>... [--key KEY] [--pdf FILE]
+leafwright ref list | remove <key> | sync [--force] [--refresh]
+leafwright ref search <query> [--source openalex|arxiv|semanticscholar]
+leafwright ref find <text> [--key KEY] | page <key> <n|Sn> [--image]
+leafwright claim add <id> --key K --page N|SN --quote Q [--text T] [--force]
 leafwright claim add <id> --run R --metric M [--text T]
 leafwright claim list
 leafwright run [--name NAME] [-q] [--timeout S] -- <command>

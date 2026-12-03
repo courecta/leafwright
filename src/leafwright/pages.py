@@ -195,10 +195,56 @@ def quote_length(quote: str) -> int:
     return len(normalize(quote))
 
 
-def locate(quote: str, pages: dict[int, str]) -> list[tuple[int, float]]:
+# -- page labels ---------------------------------------------------------------------
+# Pages of the paper are numbers (7); pages of its supplementary material are "S3".
+
+Page = int | str
+_SUPP_PAGE_RE = re.compile(r"^(?:s|supp\w*\.?[\s~]*(?:pp?\.?[\s~]*)?)(\d+)$", re.IGNORECASE)
+
+
+def parse_page(value) -> Page:
+    """7, "7" -> 7; "S3", "s3", "supp. p. 3" -> "S3"."""
+    if isinstance(value, bool):
+        raise ValueError(f"not a page: {value!r}")
+    if isinstance(value, int):
+        if value < 1:
+            raise ValueError(f"pages count from 1, not {value}")
+        return value
+    text = str(value).strip()
+    if text.isdigit():
+        return parse_page(int(text))
+    m = _SUPP_PAGE_RE.match(text)
+    if m and int(m.group(1)) >= 1:
+        return f"S{int(m.group(1))}"
+    raise ValueError(f"not a page: {value!r} (use 7 for the paper, S3 for its supplement)")
+
+
+def is_supp(page: Page) -> bool:
+    return isinstance(page, str)
+
+
+def page_number(page: Page) -> int:
+    """The page within its own PDF: 7 -> 7, "S3" -> 3."""
+    return page if isinstance(page, int) else int(page[1:])
+
+
+def page_order(page: Page) -> tuple[int, int]:
+    return (1 if is_supp(page) else 0, page_number(page))
+
+
+def describe_pages(pages: dict) -> str:
+    main = [p for p in pages if not is_supp(p)]
+    supp = [p for p in pages if is_supp(p)]
+    out = f"pages 1-{max(main)}" if main else "no pages"
+    if supp:
+        out += f" and supplement S1-S{max(page_number(p) for p in supp)}"
+    return out
+
+
+def locate(quote: str, pages: dict) -> list[tuple[Page, float]]:
     """Every page with its score for quote, best first."""
     scored = [(n, quote_score(quote, text)) for n, text in pages.items()]
-    return sorted(scored, key=lambda x: (-x[1], x[0]))
+    return sorted(scored, key=lambda x: (-x[1], page_order(x[0])))
 
 
 # PDF text layers drop LaTeX notation: d_{model} comes out as "dmodel", $h=8$ as "h = 8".
@@ -210,7 +256,7 @@ def _flatten(text: str) -> str:
     return _WS_RE.sub(" ", _NOTATION_RE.sub("", text))
 
 
-def search(text: str, pages: dict[int, str], context: int = 80) -> list[tuple[int, str]]:
+def search(text: str, pages: dict, context: int = 80) -> list[tuple[Page, str]]:
     """Occurrences of text: (page, snippet) pairs. Case, spacing, dash styles and LaTeX
     notation (_ ^ { } $ \\) are ignored, so "d_model=512" finds "dmodel = 512"."""
     needle = re.sub(r"\s+", "", _flatten(text)).lower()

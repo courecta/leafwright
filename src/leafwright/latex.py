@@ -163,7 +163,8 @@ def find_value(src: TexSource, macro: str, value: str) -> list[int]:
 # -- sentences and the claims that back them --------------------------------------------
 
 _CITE_FULL_RE = re.compile(r"\\[a-zA-Z]*cite[a-zA-Z]*\*?\s*((?:\[[^\]]*\]\s*){0,2})\{([^}]*)\}")
-_CITE_PAGE_RE = re.compile(r"\bpp?\.?\s*~?\s*(\d+)")
+_CITE_PAGE_RE = re.compile(r"\bpp?\.?\s*~?\s*(S?\d+)")
+_CITE_SUPP_RE = re.compile(r"supp\w*\.?[\s~]*(?:pp?\.?[\s~]*)?S?(\d+)", re.IGNORECASE)
 # A new sentence span starts after these (a heading, an environment edge, a list item,
 # a finished table row).
 _SPAN_BREAK_RE = re.compile(r"^\s*\\(?:(?:sub)*section|paragraph|chapter|begin|end|item|caption|hline|toprule|midrule|bottomrule)\b"
@@ -217,12 +218,16 @@ def claim_spans(src: TexSource) -> list[ClaimSpan]:
     return spans
 
 
-def cites_in(code: str) -> list[tuple[str, int | None]]:
-    """(key, page or None) for every citation in code, page from [p.~7]-style arguments."""
+def cites_in(code: str) -> list[tuple[str, int | str | None]]:
+    """(key, page or None) for every citation in code: [p.~7] -> 7; [Supp.~p.~3] or
+    [p.~S3] -> "S3" (a page of the supplementary material)."""
+    from .pages import parse_page
+
     out = []
     for m in _CITE_FULL_RE.finditer(code):
+        sm = _CITE_SUPP_RE.search(m.group(1))
         pm = _CITE_PAGE_RE.search(m.group(1))
-        page = int(pm.group(1)) if pm else None
+        page = f"S{int(sm.group(1))}" if sm else (parse_page(pm.group(1)) if pm else None)
         for key in m.group(2).split(","):
             if key.strip() and key.strip() != "*":
                 out.append((key.strip(), page))

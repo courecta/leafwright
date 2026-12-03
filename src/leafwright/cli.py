@@ -41,13 +41,14 @@ def cmd_ref_add(args) -> int:
     failed = 0
     for ref in args.refs:
         try:
-            r = api.ref_add(project, ref, key=args.key)
+            r = api.ref_add(project, ref, key=args.key, pdf=args.pdf)
         except LeafwrightError as e:
             print(f"error  {ref}: {e}", file=sys.stderr)
             failed += 1
             continue
         pages = f", {r['pages']} pages" if r.get("pages") else ""
-        print(f"{r['status']:8} {r['key']}  {r.get('pdf', '')}{pages}")
+        supp = f" + supplement, {r['supp_pages']} pages" if r.get("supp_pages") else ""
+        print(f"{r['status']:8} {r['key']}  {r.get('pdf', '')}{pages}{supp}")
         for note in r.get("notes", []):
             print(f"         note: {note}")
     return 1 if failed else 0
@@ -55,7 +56,8 @@ def cmd_ref_add(args) -> int:
 
 def cmd_ref_list(args) -> int:
     rows = api.ref_list(_project(args))
-    lines = [f"{'ok ' if r['pdf'] else '-- '}{r['key']:32} {r['title'][:70]}" for r in rows]
+    lines = [f"{'ok ' if r['pdf'] else '-- '}{'S' if str(r.get('supplement') or '').endswith('.pdf') else ' '} "
+             f"{r['key']:32} {r['title'][:60]}" + (f"  [{r['venue'][:30]}]" if r.get("venue") else "") for r in rows]
     _out(rows, args.json, "\n".join(lines) if lines else "no sources yet; add one with `leafwright ref add`")
     return 0
 
@@ -67,7 +69,7 @@ def cmd_ref_remove(args) -> int:
 
 
 def cmd_ref_sync(args) -> int:
-    results = api.ref_sync(_project(args), force=args.force)
+    results = api.ref_sync(_project(args), force=args.force, refresh=args.refresh)
     for r in results:
         print(f"{r['status']:8} {r['key']}")
         for note in r.get("notes", []):
@@ -77,8 +79,9 @@ def cmd_ref_sync(args) -> int:
 
 
 def cmd_ref_search(args) -> int:
-    rows = api.ref_search(args.query, limit=args.limit)
-    text = "\n".join(f"{r['arxiv_id']:12} {r['year']}  {r['title']}" for r in rows) or "no results"
+    rows = api.ref_search(args.query, limit=args.limit, source=args.source)
+    text = "\n".join(f"{str(r['ref'])[:40]:40} {r['year']}  {r['title'][:70]}"
+                     + (f"  [{r['venue'][:30]}]" if r.get("venue") else "") for r in rows) or "no results"
     _out(rows, args.json, text)
     return 0
 
@@ -95,7 +98,7 @@ def cmd_ref_page(args) -> int:
     r = api.ref_page(project, args.key, args.page)
     if args.image:
         r["image"] = api.ref_page_image(project, args.key, args.page)
-    text = f"--- {r['key']} page {r['page']} of {r['pages']} ({r['pdf']}) ---\n{r['text']}"
+    text = f"--- {r['key']} page {r['page']} ({r['pdf']} p.{r['pdf_page']}; {r['pages']}) ---\n{r['text']}"
     if args.image:  # last, so it survives `| tail`
         text += f"\n--- page image: {r['image']} ---"
     _out(r, args.json, text)
@@ -215,9 +218,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_init)
 
     ref = sub.add_parser("ref", parents=[common], help="manage sources in refs/").add_subparsers(dest="ref_cmd", required=True)
-    sp = ref.add_parser("add", parents=[common], help="fetch a paper (arXiv id or URL)")
+    sp = ref.add_parser("add", parents=[common],
+                        help="fetch a paper: arXiv id/URL, DOI, OpenReview or proceedings URL, or exact title")
     sp.add_argument("refs", nargs="+")
     sp.add_argument("--key", help="BibTeX key to use instead of the generated one")
+    sp.add_argument("--pdf", help="use this local PDF (a paper you have but can't download)")
     sp.set_defaults(func=cmd_ref_add)
     sp = ref.add_parser("list", parents=[common], help="list sources")
     json_flag(sp)
@@ -228,10 +233,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_ref_remove)
     sp = ref.add_parser("sync", parents=[common], help="fetch anything missing; rebuild page text and refs.bib")
     sp.add_argument("--force", action="store_true", help="re-download and re-extract everything")
+    sp.add_argument("--refresh", action="store_true",
+                    help="look every paper up again (venue, supplement), keeping its PDF")
     sp.set_defaults(func=cmd_ref_sync)
-    sp = ref.add_parser("search", parents=[common], help="search arXiv")
+    sp = ref.add_parser("search", parents=[common], help="search for papers (OpenAlex by default)")
     sp.add_argument("query")
     sp.add_argument("--limit", type=int, default=8)
+    sp.add_argument("--source", default="openalex", choices=["openalex", "arxiv", "semanticscholar"])
     json_flag(sp)
     sp.set_defaults(func=cmd_ref_search)
     sp = ref.add_parser("find", parents=[common], help="find text in the sources; prints key and page")
@@ -242,7 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_ref_find)
     sp = ref.add_parser("page", parents=[common], help="print one page of a source's text")
     sp.add_argument("key")
-    sp.add_argument("page", type=int)
+    sp.add_argument("page", help="page number, or S3 for page 3 of the supplementary material")
     sp.add_argument("--image", action="store_true",
                     help="also save the page as a PNG (for figures and tables) and print its path")
     json_flag(sp)
@@ -252,7 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = claim.add_parser("add", parents=[common], help="add a claim; the quote is verified first")
     sp.add_argument("id")
     sp.add_argument("--key", help="source key (a claim about a paper)")
-    sp.add_argument("--page", type=int, help="PDF page, counting from 1")
+    sp.add_argument("--page", help="PDF page counting from 1, or S3 for the supplement's page 3")
     sp.add_argument("--quote", help="exact words from that page")
     sp.add_argument("--run", help="run name (a claim about our results)")
     sp.add_argument("--metric", help="metric logged by that run")

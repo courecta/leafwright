@@ -26,7 +26,17 @@ from .latex import (
     scan,
     unclaimed_cited_facts,
 )
-from .pages import MIN_QUOTE_CHARS, QUOTE_THRESHOLD, locate, quote_has_number, quote_length, quote_score
+from .pages import (
+    MIN_QUOTE_CHARS,
+    QUOTE_THRESHOLD,
+    describe_pages,
+    is_supp,
+    locate,
+    page_number,
+    quote_has_number,
+    quote_length,
+    quote_score,
+)
 from .project import CONFIG_NAME, Project
 from .refs import RefStore
 from .runs import (
@@ -83,14 +93,14 @@ class QuoteVerdict:
         return f"quote not found on page {page} of {key} (best match {self.score:.0%} there{elsewhere})"
 
 
-def verify_quote(store: RefStore, key: str, page: int, quote: str) -> QuoteVerdict:
+def verify_quote(store: RefStore, key: str, page, quote: str) -> QuoteVerdict:
     """Is quote on page of source key? Used by `check` and by `claim add`."""
     if quote_length(quote) < MIN_QUOTE_CHARS:
         return QuoteVerdict(False, 0.0, problem=f"quote is too short to prove anything "
                             f"(need {MIN_QUOTE_CHARS}+ characters, ignoring spaces)")
     pages = store.pages(key)
     if page not in pages:
-        return QuoteVerdict(False, 0.0, problem=f"{key} has pages 1-{max(pages, default=0)}, not page {page}")
+        return QuoteVerdict(False, 0.0, problem=f"{key} has {describe_pages(pages)}, not page {page}")
     score = quote_score(quote, pages[page])
     if score >= QUOTE_THRESHOLD:
         return QuoteVerdict(True, score)
@@ -167,6 +177,21 @@ def check_bib(project: Project, store: RefStore) -> list[Finding]:
         what = "is missing" if current is None else "is out of date or was edited by hand"
         out.append(Finding("bib-generated", ERROR, f"{_rel(project, bib)} {what}",
                            _rel(project, bib), fix="leafwright ref sync"))
+    return out
+
+
+def check_supplements(project: Project, store: RefStore, cites) -> list[Finding]:
+    """A cited paper whose supplement exists but couldn't be fetched: the details that
+    get misremembered are often there."""
+    out = []
+    for key in sorted({c.value for c in cites} & store.keys()):
+        record = (store.meta(key) or {}).get("supplement") or {}
+        status = record.get("status")
+        if status == "failed" or (status == "ok" and not store.supp_pdf_path(key).exists()):
+            out.append(Finding("supp-fetched", WARNING,
+                               f"`{key}` has supplementary material that isn't on disk",
+                               _rel(project, store.meta_path(key)),
+                               fix="leafwright ref sync (or download it to refs/" + key + ".supp.pdf)"))
     return out
 
 
@@ -314,15 +339,17 @@ def check_sentences(project: Project, claims: list[Claim], sources) -> list[Find
             cites = cites_in(span.code)
             for c in source_claims:
                 pages = [p for k, p in cites if k == c.source.key]
+                cite_arg = (f"Supp.~p.~{page_number(c.source.page)}" if is_supp(c.source.page)
+                            else f"p.~{c.source.page}")
                 if not pages:
                     out.append(Finding("cite-matches-claim", ERROR,
                                        f"claim `{c.id}` quotes {c.source.key}, but this sentence doesn't cite it",
-                                       where, span.end, f"add \\cite[p.~{c.source.page}]{{{c.source.key}}}"))
+                                       where, span.end, f"add \\cite[{cite_arg}]{{{c.source.key}}}"))
                 elif all(p is not None and p != c.source.page for p in pages):
                     out.append(Finding("cite-matches-claim", ERROR,
                                        f"the sentence cites {c.source.key} at p.{pages[0]}, but claim `{c.id}`'s "
                                        f"quote is on p.{c.source.page}",
-                                       where, span.end, f"cite p.~{c.source.page}"))
+                                       where, span.end, f"cite it as \\cite[{cite_arg}]{{{c.source.key}}}"))
         for line, nums in unclaimed_cited_facts(src, spans, macro):
             out.append(Finding("fact-unmarked", ERROR,
                                f"this line cites a source and states {', '.join(nums)}, but has no `% claim:`",
@@ -394,6 +421,7 @@ def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]
         claims = []
     findings += check_quotes(project, store, claims)
     findings += check_bib(project, store)
+    findings += check_supplements(project, store, cites)
     findings += check_markers(project, claims, markers + code_markers)
     findings += check_results(project, claims, markers, sources)
     findings += check_sentences(project, claims, sources)

@@ -12,7 +12,7 @@ from . import LeafwrightError
 from .arxiv import Http, arxiv_search, make_key
 from .check import ERROR, run_checks, verify_quote
 from .claims import Claim, Source, append_claim, load_claims
-from .pages import QUOTE_THRESHOLD, search
+from .pages import QUOTE_THRESHOLD, describe_pages, is_supp, page_number, parse_page, search
 from .project import Project, init_project
 from .refs import RefStore
 from .runs import LOG_FILE, current_runs, execute, list_runs, macro_name, write_results_tex
@@ -26,14 +26,46 @@ def init(root: Path, overleaf: str = "") -> dict:
 # -- sources -------------------------------------------------------------------------
 
 
-def ref_search(query: str, limit: int = 8, abstract_chars: int = 400) -> list[dict]:
-    return [{"arxiv_id": m.arxiv_id, "key": make_key(m), "title": m.title, "year": m.year,
-             "authors": m.authors[:5], "abstract": m.abstract[:abstract_chars]}
-            for m in arxiv_search(Http(), query, limit=limit)]
+SEARCH_SOURCES = ("openalex", "arxiv", "semanticscholar")
 
 
-def ref_add(project: Project, ref: str, key: str | None = None) -> dict:
-    return RefStore(project).add(ref, key=key).to_dict()
+def ref_search(query: str, limit: int = 8, source: str = "openalex", abstract_chars: int = 400) -> list[dict]:
+    """Search for papers. Each row's `ref` is what to pass to ref_add.
+
+    openalex (default): all fields and venues, with citation counts; arxiv: preprints,
+    with abstracts; semanticscholar: needs LEAFWRIGHT_S2_API_KEY to avoid rate limits.
+    """
+    from .sources.errors import SourceError
+    from .sources.http import HttpClient
+
+    try:
+        if source == "openalex":
+            from .sources import openalex
+
+            return [{"ref": openalex.suggested_ref(s), "title": s["title"], "year": s["year"],
+                     "venue": s.get("venue"), "authors": s["authors"][:5], "cited_by": s.get("cited_by"),
+                     "arxiv_id": s.get("arxiv_id"), "doi": s.get("doi")}
+                    for s in openalex.search(HttpClient(), query, limit=limit) if openalex.suggested_ref(s)]
+        if source == "arxiv":
+            return [{"ref": m.arxiv_id, "key": make_key(m), "title": m.title, "year": m.year,
+                     "authors": m.authors[:5], "abstract": m.abstract[:abstract_chars]}
+                    for m in arxiv_search(Http(), query, limit=limit)]
+        if source == "semanticscholar":
+            from .sources.discover import search_semantic_scholar
+
+            return [{"ref": p.arxiv_id or p.doi or p.url, "title": p.title, "year": p.year, "venue": p.venue,
+                     "authors": p.authors[:5], "cited_by": p.citation_count,
+                     "abstract": (p.abstract or "")[:abstract_chars]}
+                    for p in search_semantic_scholar(query, limit=limit, client=HttpClient())
+                    if p.arxiv_id or p.doi or p.url]
+    except SourceError as e:
+        raise LeafwrightError(f"{source} search failed: {e}") from e
+    raise LeafwrightError(f"unknown search source {source!r}; use one of {', '.join(SEARCH_SOURCES)}")
+
+
+def ref_add(project: Project, ref: str, key: str | None = None, pdf: str | None = None) -> dict:
+    """Add by arXiv id/URL, DOI, OpenReview or proceedings URL, or exact title."""
+    return RefStore(project).add(ref, key=key, pdf=Path(pdf) if pdf else None).to_dict()
 
 
 def ref_list(project: Project) -> list[dict]:
@@ -41,9 +73,12 @@ def ref_list(project: Project) -> list[dict]:
     rows = []
     for ref in store.refs():
         meta = store.meta(ref.key) or {}
+        supp = store.supp_pdf_path(ref.key)
         rows.append({
             "key": ref.key, "url": ref.url, "title": meta.get("title", ""), "year": meta.get("year", ""),
+            "venue": meta.get("venue"),
             "pdf": project.rel(store.pdf_path(ref.key)) if store.pdf_path(ref.key).exists() else None,
+            "supplement": project.rel(supp) if supp.exists() else (meta.get("supplement") or {}).get("status"),
             "pages_txt": store.pages_path(ref.key).exists(),
         })
     return rows
@@ -53,8 +88,8 @@ def ref_remove(project: Project, ref: str, keep_files: bool = False) -> dict:
     return RefStore(project).remove(ref, keep_files=keep_files).to_dict()
 
 
-def ref_sync(project: Project, force: bool = False) -> list[dict]:
-    return [r.to_dict() for r in RefStore(project).sync(force=force)]
+def ref_sync(project: Project, force: bool = False, refresh: bool = False) -> list[dict]:
+    return [r.to_dict() for r in RefStore(project).sync(force=force, refresh=refresh)]
 
 
 def ref_find(project: Project, text: str, key: str | None = None, limit: int = 20) -> list[dict]:
@@ -73,13 +108,22 @@ def ref_find(project: Project, text: str, key: str | None = None, limit: int = 2
     return rows
 
 
-def ref_page(project: Project, key: str, page: int) -> dict:
+def _page(page) -> int | str:
+    try:
+        return parse_page(page)
+    except ValueError as e:
+        raise LeafwrightError(str(e)) from None
+
+
+def ref_page(project: Project, key: str, page) -> dict:
+    """One page's text; page is 7 for the paper or "S3" for its supplement."""
     store = RefStore(project)
+    page = _page(page)
     pages = store.pages(key)
     if page not in pages:
-        raise LeafwrightError(f"{key} has pages 1-{max(pages, default=0)}, not page {page}")
-    return {"key": key, "page": page, "pages": len(pages),
-            "pdf": project.rel(store.pdf_path(key)), "text": pages[page]}
+        raise LeafwrightError(f"{key} has {describe_pages(pages)}, not page {page}")
+    return {"key": key, "page": page, "pages": describe_pages(pages),
+            "pdf": project.rel(store.pdf_for(key, page)), "pdf_page": page_number(page), "text": pages[page]}
 
 
 def ref_page_image(project: Project, key: str, page: int) -> str:
@@ -89,7 +133,8 @@ def ref_page_image(project: Project, key: str, page: int) -> str:
     from .pages import render_page
 
     data = ref_page(project, key, page)
-    png = render_page(project.root / data["pdf"], page)
+    page = data["page"]
+    png = render_page(project.root / data["pdf"], data["pdf_page"])
     if png is None:
         raise LeafwrightError("can't render pages here: install PyMuPDF (pip install pymupdf) or poppler's "
                               f"pdftoppm, or open {data['pdf']} at page {page} yourself")
@@ -118,6 +163,7 @@ def claim_add(project: Project, id: str, text: str = "", key: str | None = None,
     if is_source:
         if key is None or page is None or not quote:
             raise LeafwrightError("a source claim needs key, page and quote")
+        page = _page(page)
         store = RefStore(project)
         if store.find(key) is None:
             raise LeafwrightError(f"`{key}` is not in refs/refs.txt; add it first (ref add)")
@@ -127,8 +173,9 @@ def claim_add(project: Project, id: str, text: str = "", key: str | None = None,
                 f". Copy the quote from the page text (ref page {key} <n>)"
             raise LeafwrightError(v.explain(key, page) + hint)
         claim = Claim(id=id, text=text, source=Source(key, page, quote))
+        cite_page = f"Supp.~p.~{page_number(page)}" if is_supp(page) else f"p.~{page}"
         out.update(key=key, page=page, match=round(v.score, 3), forced=not v.ok,
-                   latex=f"\\cite[p.~{page}]{{{key}}} % claim: {id}")
+                   latex=f"\\cite[{cite_page}]{{{key}}} % claim: {id}")
     else:
         if not run or not metric:
             raise LeafwrightError("a result claim needs run and metric")
