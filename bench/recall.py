@@ -52,6 +52,7 @@ class Paper:
     key: str
     arxiv: str  # with version: "1706.03762v7"
     title: str
+    tier: str = "famous"  # "recent": posted after the tested models' training cutoff
 
 
 @dataclass
@@ -218,6 +219,7 @@ class Outcome:
     cost_usd: float | None = None
     turns: int | None = None
     error: str | None = None
+    model: str | None = None
 
 
 def leafwright_mcp_config(project: Path, workdir: Path) -> Path:
@@ -255,6 +257,7 @@ def run_claude(prompt: str, condition: str, workdir: Path, project: Path | None,
                                               "cache_read_input_tokens", "output_tokens"))
     return Outcome(reply=data.get("result") or "", tokens=tokens, output_tokens=usage.get("output_tokens"),
                    cost_usd=data.get("total_cost_usd"), turns=data.get("num_turns"),
+                   model=",".join(data.get("modelUsage") or {}) or None,
                    error=data.get("result") if data.get("is_error") else None)
 
 
@@ -290,7 +293,7 @@ def ask(q: Question, paper: Paper, condition: str, args) -> dict:
     answer, page = parse_reply(out.reply)
     return {
         "id": q.id, "paper": q.paper, "where": q.where, "condition": condition,
-        "model": args.model or "default", "runner": "command" if args.agent_cmd else "claude",
+        "model": out.model or args.model or "default", "runner": "command" if args.agent_cmd else "claude",
         "answer": answer, "page": page, "correct": answer_correct(q, answer), "page_correct": page_correct(q, page),
         "gold": q.answer, "gold_page": q.page,
         "tokens": out.tokens, "output_tokens": out.output_tokens, "cost_usd": out.cost_usd, "turns": out.turns,
@@ -430,10 +433,13 @@ def report(out_dir: Path) -> str:
         return list(rows.values())
 
     runs = {c: latest(out_dir / f"{c}.jsonl") for c in CONDITIONS if (out_dir / f"{c}.jsonl").exists()}
+    runs = {c: rows for c, rows in runs.items() if rows}
     if not runs:
         raise SystemExit(f"no results in {out_dir}")
     # Only questions every condition answered, so the rows compare like with like.
     common = set.intersection(*({r["id"] for r in rows} for rows in runs.values()))
+    if not common:
+        raise SystemExit(f"no question in {out_dir} was answered under every condition there")
     runs = {c: [r for r in rows if r["id"] in common] for c, rows in runs.items()}
     model = next(iter(runs.values()))[0]["model"]
     fmt = lambda v, f: "–" if v is None else f.format(v)  # noqa: E731
@@ -444,6 +450,17 @@ def report(out_dir: Path) -> str:
         s = _summary(rows)
         lines.append(f"| {c} | {s['accuracy']:.0%} | {s['page']:.0%} | {s['both']:.0%} | {fmt(s['tokens'], '{:,.0f}')} "
                      f"| {fmt(s['cost'], '${:.3f}')} | {fmt(s['seconds'], '{:.0f}')} |")
+    tiers = {k: p.tier for k, p in load_papers().items()}
+    lines += ["", "By paper tier (famous: widely read before the models were trained; recent: posted after):", "",
+              "| Tier | Questions | " + " | ".join(f"{c} correct | {c} page" for c in runs) + " |",
+              "| --- | --- |" + " --- | --- |" * len(runs)]
+    for tier in sorted({tiers.get(r.get("paper"), "famous") for rows in runs.values() for r in rows}):
+        cells = []
+        for rows in runs.values():
+            sel = [r for r in rows if tiers.get(r.get("paper"), "famous") == tier]
+            cells += [f"{sum(r['correct'] for r in sel) / len(sel):.0%}", f"{sum(r['page_correct'] for r in sel) / len(sel):.0%}"]
+        n = sum(1 for r in next(iter(runs.values())) if tiers.get(r.get("paper"), "famous") == tier)
+        lines.append(f"| {tier} | {n} | " + " | ".join(cells) + " |")
     wheres = sorted({r["where"] for rows in runs.values() for r in rows})
     lines += ["", "Correct answers by where the answer is in the paper:", "",
               "| Where | Questions | " + " | ".join(runs) + " |", "| --- | --- |" + " --- |" * len(runs)]

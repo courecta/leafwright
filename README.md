@@ -17,7 +17,7 @@ Overleaf sync through leafwright comes next.
 | --- | --- | --- | --- |
 | `src/leafwright/` | The `leafwright` CLI: sources, claims, runs, build, check | Python | MIT |
 | `src/leafwright/sources/` | Finding papers beyond arXiv: DOI, OpenReview and proceedings resolvers (from paperfetch), OpenAlex search and venues, supplementary material | Python | MIT |
-| `bench/` | The detail-recall benchmark: questions on 30 papers, each checked against its page, and the harness that scores agents with and without leafwright. See [bench/README.md](bench/README.md) | Python, YAML | MIT |
+| `bench/` | The detail-recall benchmark: questions on 40 papers (famous ones, and recent ones no model has memorised), each checked against its page, and the harness that scores agents with and without leafwright. See [bench/README.md](bench/README.md) | Python, YAML | MIT |
 | `skills/leafwright/` | Agent skill (SKILL.md) with the working rules; `init` writes the same text into each project as AGENTS.md | Markdown | MIT |
 | `wireleaf/` | `olsyncd`, the Overleaf live-sync daemon that keeps `paper/` in sync with an Overleaf project. See [wireleaf/README.md](wireleaf/README.md) | TypeScript | AGPL-3.0 |
 

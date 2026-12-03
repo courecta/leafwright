@@ -1481,3 +1481,297 @@
   evidence:
     page: 8
     quote: LDM-1 (no ﬁrst stage) 0.11 0.26 0.07 20.66 24.74
+
+# Recent tier (papers posted after June 2026).
+- id: team2026gemma/12b-pretrain-chips
+  paper: team2026gemma
+  question: How many TPU chips are used to pre-train the Gemma 4 12B model?
+  answer: 12,288
+  kind: number
+  where: table
+  evidence:
+    page: 2
+    quote: 12B v4 12,288 16 16 48
+  accept:
+  - '12288'
+- id: team2026gemma/moe-drafter-params
+  paper: team2026gemma
+  question: In the Gemma 4 parameter-count table, how many million parameters does the drafter of the 26B-A4B MoE
+    model have?
+  answer: '430'
+  kind: number
+  where: table
+  evidence:
+    page: 2
+    quote: 26B-A4B* - 550M 740M 24,500M / 2,800M (active) 430M
+  accept:
+  - 430M
+- id: team2026gemma/audio-encoder-reduction
+  paper: team2026gemma
+  question: By what percentage does Gemma 4 reduce the parameter count of its audio encoder relative to Gemma 3n?
+  answer: '55'
+  kind: number
+  where: body
+  evidence:
+    page: 2
+    quote: by 55% (from 680M to 305M)
+- id: team2026kimi/k3-layers
+  paper: team2026kimi
+  question: How many layers does Kimi K3 have, according to the architectural comparison between Kimi K2 and Kimi
+    K3?
+  answer: '93'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: '#Layers 61 93'
+- id: team2026kimi/k3-moe-hidden-per-expert
+  paper: team2026kimi
+  question: What is the MoE hidden dimension per expert in Kimi K3?
+  answer: 3,072
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: MoE Hidden Dimension per Expert 2,048 3,072
+  accept:
+  - '3072'
+- id: team2026kimi/softcap-up-branch
+  paper: team2026kimi
+  question: In Kimi K3's SiTU-GLU, what value is the soft-cap hyperparameter beta_2 set to for the up branch?
+  answer: '25'
+  kind: number
+  where: body
+  evidence:
+    page: 8
+    quote: β1 = 4 for the gate branch and β2 = 25 for the up branch
+- id: deepseekai2026deepseek/expert-hidden-dim
+  paper: deepseekai2026deepseek
+  question: In DeepSeek-V4.1-Flash, what is the intermediate hidden dimension of each routed expert in the MoE layers?
+  answer: '2304'
+  kind: number
+  where: body
+  evidence:
+    page: 22
+    quote: the intermediate hidden dimension of each expert is 2304
+  accept:
+  - 2,304
+- id: deepseekai2026deepseek/batch-size-tokens
+  paper: deepseekai2026deepseek
+  question: What fixed batch size, in millions of tokens, is used throughout pre-training of DeepSeek-V4.1-Flash?
+  answer: '100.6'
+  kind: number
+  where: body
+  evidence:
+    page: 22
+    quote: We keep the batch size fixed at 100.6 million tokens
+- id: deepseekai2026deepseek/attention-topk
+  paper: deepseekai2026deepseek
+  question: For all CSA2 layers in DeepSeek-V4.1-Flash, how many KV entries are selected for sparse attention (the
+    attention top-k)?
+  answer: '512'
+  kind: number
+  where: body
+  evidence:
+    page: 22
+    quote: the number of KV entries selected for sparse attention (i.e., attention top-k) to 512
+- id: qiu2026design/prenorm-avg-table5
+  paper: qiu2026design
+  question: In the residual read/write ablation on 25B-A3B MoE models trained on 560B tokens, what is the average
+    benchmark score of the pre-norm baseline?
+  answer: '50.91'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: Pre-norm 1.617 64.29 38.40 21.78 53.92 77.41 64.73 51.26 49.25 37.15 50.91
+- id: qiu2026design/lr-predicted-optimum-avg
+  paper: qiu2026design
+  question: For the 48-layer 156B-A7B MoE trained on 419B tokens in the learning-rate runs, what is the average
+    downstream accuracy of the new-fit predicted-optimum setting (B = 8.4M)?
+  answer: '60.55'
+  kind: number
+  where: table
+  evidence:
+    page: 19
+    quote: 73.84 48.35 29.31 49.98 80.89 73.25 68.23 60.55
+- id: qiu2026design/ramp-extra-steps
+  paper: qiu2026design
+  question: In the batch-size study on a 4T-token budget, reaching B = 25.2M through a ramp from 6.3M takes what
+    percentage more optimizer steps than using that batch size from the start?
+  answer: '18.8'
+  kind: number
+  where: figure
+  evidence:
+    page: 17
+    quote: takes 18.8% more optimizer steps
+- id: cheng2026dspark/qwen3-4b-aime25-dspark
+  paper: cheng2026dspark
+  question: In the main speculative decoding results, what accepted length does DSpark achieve on AIME25 with Qwen3-4B
+    as the target?
+  answer: '4.89'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: DSpark 6.11 5.70 4.89
+- id: cheng2026dspark/qwen3-8b-eagle3-lcb
+  paper: cheng2026dspark
+  question: In the main speculative decoding results, what accepted length does the Eagle3 drafter achieve on LiveCodeBench
+    (LCB) with Qwen3-8B as the target?
+  answer: '4.17'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: Eagle3 5.30 4.77 3.91 3.96 4.33 4.17
+- id: cheng2026dspark/perfectblend-code-share
+  paper: cheng2026dspark
+  question: In the Open-PerfectBlend training data used for DSpark, what percentage of the samples is code?
+  answer: '38.9'
+  kind: number
+  where: body
+  evidence:
+    page: 10
+    quote: chat (17.6%), math (39.4%), code (38.9%)
+- id: wang2026openwam/pretrain-iterations
+  paper: wang2026openwam
+  question: How many training iterations (one epoch) does the OpenWAM-α pretraining configuration specify?
+  answer: 155,862
+  kind: number
+  where: table
+  evidence:
+    page: 34
+    quote: Training iterations 155,862 (1 epoch)
+- id: wang2026openwam/libero-sft-steps
+  paper: wang2026openwam
+  question: In the dataset-specific SFT configuration for OpenWAM-α, how many optimizer steps correspond to the
+    10 epochs of training on LIBERO?
+  answer: 10,690
+  kind: number
+  where: table
+  evidence:
+    page: 34
+    quote: 10 epochs (10,690 steps)
+- id: wang2026openwam/robocasa365-sft-batch
+  paper: wang2026openwam
+  question: What global batch size is used when fine-tuning OpenWAM-α on RoboCasa365 (SFT configuration)?
+  answer: 1,024
+  kind: number
+  where: table
+  evidence:
+    page: 34
+    quote: RoboCasa365 1,024 60k steps
+- id: huang2026deepswe/rollout-timeout
+  paper: huang2026deepswe
+  question: What wall-clock timeout, in seconds, is the only limit on a rollout in the DeepSWE leaderboard runs?
+  answer: 9,000
+  kind: number
+  where: body
+  evidence:
+    page: 10
+    quote: a generous wall-clock timeout of 9,000 seconds (2.5 hours)
+- id: huang2026deepswe/typescript-task-count
+  paper: huang2026deepswe
+  question: How many of the 113 DeepSWE tasks are in TypeScript, according to the language distribution figure?
+  answer: '35'
+  kind: number
+  where: figure
+  evidence:
+    page: 6
+    quote: Typescript 35 (31%) Go 34 (30%)
+- id: huang2026deepswe/verifier-false-positive-rate
+  paper: huang2026deepswe
+  question: In the LLM-judge verifier-permissivity audit, what false positive rate (percent) does DeepSWE get?
+  answer: '0.3'
+  kind: number
+  where: figure
+  evidence:
+    page: 8
+    quote: SWE-Bench Pro DeepSWE 8.5% 0.3% False positive rate
+- id: team2026diffusiongemma/self-conditioning-params
+  paper: team2026diffusiongemma
+  question: In DiffusionGemma's parameter-count table, how many parameters (in millions) does the Self-Conditioning
+    component have?
+  answer: '7.8'
+  kind: number
+  where: table
+  evidence:
+    page: 3
+    quote: Self-Conditioning 7.8M
+- id: team2026diffusiongemma/adaptive-stopping-threshold
+  paper: team2026diffusiongemma
+  question: What is the adaptive stopping entropy threshold in DiffusionGemma's recommended sampler hyperparameters?
+  answer: '0.005'
+  kind: number
+  where: table
+  evidence:
+    page: 3
+    quote: Adaptive Stopping Entropy Threshold 0.005
+- id: team2026diffusiongemma/sudoku-lora-steps
+  paper: team2026diffusiongemma
+  question: How many training steps does the Sudoku LoRA finetuning recipe use in DiffusionGemma's downstream finetuning
+    hyperparameter table?
+  answer: 8,000
+  kind: number
+  where: table
+  evidence:
+    page: 42
+    quote: Training steps 8,000 2,000 2,000
+- id: jager2026tabpfn/fast-params
+  paper: jager2026tabpfn
+  question: How many parameters (in millions) does TabPFN-3.5-Fast have, per the overview table of TabPFN releases?
+  answer: '84'
+  kind: number
+  where: table
+  evidence:
+    page: 4
+    quote: TabPFN-3.5-Fast 1,000,000 6,000 84 M
+- id: jager2026tabpfn/cell-embedding-width
+  paper: jager2026tabpfn
+  question: What cell embedding width E is used in the TabPFN-3.5 per-cell encoding?
+  answer: '128'
+  kind: number
+  where: figure
+  evidence:
+    page: 10
+    quote: E = 128 the cell embedding width
+- id: jager2026tabpfn/tabarena-median-train
+  paper: jager2026tabpfn
+  question: In the TabArena metadata for the full benchmark (51 datasets), what is the median number of training
+    samples?
+  answer: 4,331
+  kind: number
+  where: figure
+  evidence:
+    page: 18
+    quote: Median train samples Min train samples 51 816 100,000 4,331 499
+- id: kong2026moge/batch-size
+  paper: kong2026moge
+  question: What global batch size is used to train MoGe-3?
+  answer: '96'
+  kind: number
+  where: appendix
+  evidence:
+    page: 16
+    quote: Training uses a global batch size of 96 on 16
+- id: kong2026moge/refiner-detach-steps
+  paper: kong2026moge
+  question: For how many initial training steps is the refiner detached from the backbone before full gradient flow
+    begins?
+  answer: 5,000
+  kind: number
+  where: appendix
+  evidence:
+    page: 16
+    quote: the refiner is detached from the backbone for the first 5,000 steps
+- id: kong2026moge/vitl-latency
+  paper: kong2026moge
+  question: In the runtime comparison on a single A100 with FP16, what latency in ms does the 3-step MoGe-3 ViT-L
+    model have?
+  answer: '121'
+  kind: number
+  where: table
+  evidence:
+    page: 7
+    quote: bringing the ViT-L model to 121 ms

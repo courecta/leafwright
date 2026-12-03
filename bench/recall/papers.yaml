@@ -90,3 +90,45 @@
 - key: rombach2021high
   arxiv: 2112.10752v2
   title: High-Resolution Image Synthesis with Latent Diffusion Models
+
+# Recent tier: first posted after June 2026, past the training cutoff of the models tested so far.
+- key: team2026gemma
+  arxiv: 2607.02770v2
+  title: Gemma 4 Technical Report
+  tier: recent
+- key: team2026kimi
+  arxiv: 2607.24653v2
+  title: 'Kimi K3: Open Frontier Intelligence'
+  tier: recent
+- key: deepseekai2026deepseek
+  arxiv: 2609.19969v1
+  title: 'DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression'
+  tier: recent
+- key: qiu2026design
+  arxiv: 2608.30320v1
+  title: 'On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability'
+  tier: recent
+- key: cheng2026dspark
+  arxiv: 2607.05147v1
+  title: 'DSpark: Confidence-Scheduled Speculative Decoding with Semi-Autoregressive Generation'
+  tier: recent
+- key: wang2026openwam
+  arxiv: 2609.07398v1
+  title: 'OpenWAM: An Open, Modular Exploration Towards Systematic World-Action Model Pretraining'
+  tier: recent
+- key: huang2026deepswe
+  arxiv: 2607.07946v1
+  title: 'DeepSWE: Measuring Frontier Coding Agents on Original, Long-Horizon Engineering Tasks'
+  tier: recent
+- key: team2026diffusiongemma
+  arxiv: 2608.00146v1
+  title: DiffusionGemma Technical Report
+  tier: recent
+- key: jager2026tabpfn
+  arxiv: 2609.17895v4
+  title: 'TabPFN-3.5: Technical Report'
+  tier: recent
+- key: kong2026moge
+  arxiv: 2607.17967v2
+  title: 'MoGe-3: Fine-Detail Monocular Geometry Estimation with Self-Guided Sparse Volumetric Refinement'
+  tier: recent

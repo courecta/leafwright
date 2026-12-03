@@ -6,10 +6,17 @@ table. This benchmark measures that, and whether leafwright fixes it.
 
 ## The questions
 
-[`recall/questions.yaml`](recall/questions.yaml) asks about details of 30 well-known ML
-papers ([`recall/papers.yaml`](recall/papers.yaml)): hyperparameters, dataset sizes,
-splits, ablation numbers. The answers sit in tables, appendices, footnotes and figures
-rather than in abstracts.
+[`recall/questions.yaml`](recall/questions.yaml) asks 178 questions on 40 ML papers
+([`recall/papers.yaml`](recall/papers.yaml)), in two tiers:
+
+- **famous** (30 papers, 148 questions): the Transformer, BERT, GPT-3, CLIP, Chinchilla
+  and the like. Answers are hyperparameters, dataset sizes, splits and ablation numbers
+  from tables, appendices, footnotes and figures, not from abstracts. Frontier models
+  have memorised many of these, so for them the tier mostly measures page citations.
+- **recent** (10 papers, 30 questions): papers first posted after June 2026, past the
+  training cutoff of the models tested so far (Gemma 4, Kimi K3, DeepSeek-V4.1-Flash,
+  ...). No model can answer them from memory; the agent has to read the paper. When
+  newer models arrive, add a newer tier: the harness reports results per tier.
 
 Each paper is pinned to an arXiv version, and each question carries its evidence: the
 page of that PDF and a quote from it. `verify` checks every gold answer mechanically. It
@@ -80,5 +87,18 @@ also sees the project in `$LEAFWRIGHT_PROJECT` and an MCP config in
 
 ## Results
 
-Not run yet. Results go in `results/<name>/` with `report.md`, and are published
+Only pilots so far, too small to conclude anything; full runs are published here
 whichever way they come out.
+
+[`results/pilot-haiku`](results/pilot-haiku/report.md): Claude Haiku 5.5, 4 questions
+(2 famous, 2 recent).
+
+| Condition | Correct | Right page | Cost / question | Seconds / question |
+| --- | --- | --- | --- | --- |
+| memory | 1 of 4 | 0 of 4 | $0.001 | 7 |
+| web | 4 of 4 | 0 of 4 | $0.034 | 29 |
+| leafwright | 4 of 4 | 4 of 4 | $0.003 | 10 |
+
+[`results/pilot`](results/pilot/report.md): Claude Opus 5.5 from memory only, 10 famous
+questions: 10 of 10 answers right, 5 of 10 pages right. It said itself the pages were
+guesses. This is why the recent tier exists.
