@@ -11,6 +11,18 @@ page while it writes, and leafwright verifies the quote is really there.
 Status: milestones 1-2 of the [design doc](https://claude.ai/artifact/6dbHBZvGUfyvX7hRzgLscm).
 Sources are arXiv-only for now; MCP and Overleaf sync come next.
 
+## What's in this repo
+
+| Path | What | Language | License |
+| --- | --- | --- | --- |
+| `src/leafwright/` | The `leafwright` CLI: sources, claims, runs, build, check | Python | MIT |
+| `src/leafwright/sources/` | Resolvers for DOIs, OpenReview, PubMed Central, proceedings pages; Semantic Scholar search and citations. From paperfetch; not yet wired into `ref add` (milestone 4) | Python | MIT |
+| `wireleaf/` | `olsyncd`, the Overleaf live-sync daemon that keeps `paper/` in sync with an Overleaf project. See [wireleaf/README.md](wireleaf/README.md) | TypeScript | AGPL-3.0 |
+
+leafwright replaces two earlier tools: `fetch.py` (its arXiv fetching is now `leafwright ref`)
+and [paperfetch](https://github.com/courecta/paperfetch) (its source resolvers live on in
+`sources/`). wireleaf's history is merged in, so `git log` covers it.
+
 ## Install
 
 ```bash
@@ -123,7 +135,12 @@ up from the current one containing `leafwright.toml`).
 ## Development
 
 ```bash
-pip install -e '.[dev]'
-pytest                 # offline tests
-pytest -m network      # (none yet) tests that hit arXiv
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest                 # offline tests
+.venv/bin/pytest -m network      # (none yet) tests that hit the network
+
+cd wireleaf && npm ci && npm run typecheck && npm test    # the sync daemon (Node 20+)
 ```
+
+Optional settings for the source resolvers (polite API use): `LEAFWRIGHT_MAILTO`,
+`LEAFWRIGHT_S2_API_KEY`, `LEAFWRIGHT_RPS`; see `src/leafwright/sources/config.py`.
