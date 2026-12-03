@@ -38,6 +38,9 @@ def test_parse_arxiv_id(ref, expected):
 def test_parse_entries_and_key():
     (meta,) = parse_entries(ATOM)
     assert meta.arxiv_id == "1706.03762"
+    # The PDF and the URL in refs.txt are pinned to the version described.
+    assert meta.version == "v7" and meta.pdf_url == "https://arxiv.org/pdf/1706.03762v7"
+    assert meta.abs_url == "https://arxiv.org/abs/1706.03762v7"
     assert meta.title == "Attention Is All You Need"
     assert make_key(meta) == "vaswani2017attention"
     bib = bibtex("vaswani2017attention", meta.to_dict())

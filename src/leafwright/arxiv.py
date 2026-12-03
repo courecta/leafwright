@@ -37,14 +37,16 @@ class ArxivMeta:
     primary_category: str = ""
     doi: str = ""
     journal_ref: str = ""
+    version: str = ""  # "v7": the version these metadata (and the PDF) are from
 
     @property
     def pdf_url(self) -> str:
-        return f"https://arxiv.org/pdf/{self.arxiv_id}"
+        # Pinned to a version, so page numbers in claims keep pointing at the same PDF.
+        return f"https://arxiv.org/pdf/{self.arxiv_id}{self.version}"
 
     @property
     def abs_url(self) -> str:
-        return f"https://arxiv.org/abs/{self.arxiv_id}"
+        return f"https://arxiv.org/abs/{self.arxiv_id}{self.version}"
 
     def to_dict(self) -> dict:
         return {"source": "arxiv", **asdict(self)}
@@ -66,6 +68,11 @@ def parse_arxiv_id(ref: str) -> str | None:
 
 def strip_version(arxiv_id: str) -> str:
     return re.sub(r"v\d+$", "", arxiv_id)
+
+
+def _version_of(arxiv_id: str) -> str:
+    m = re.search(r"v\d+$", arxiv_id)
+    return m.group(0) if m else ""
 
 
 class Http:
@@ -121,6 +128,7 @@ def parse_entries(xml_text: str) -> list[ArxivMeta]:
         out.append(
             ArxivMeta(
                 arxiv_id=strip_version(id_url.split("/abs/", 1)[1]),
+                version=_version_of(id_url.split("/abs/", 1)[1]),
                 title=title,
                 authors=[a for a in authors if a],
                 year=published[:4],
@@ -140,7 +148,8 @@ def _hint(resp: requests.Response) -> str:
 
 
 def arxiv_metadata(http: Http, arxiv_id: str) -> ArxivMeta:
-    resp = http.get(ARXIV_API, params={"id_list": strip_version(arxiv_id)})
+    # With a version ("1706.03762v5") the API describes that version; without, the latest.
+    resp = http.get(ARXIV_API, params={"id_list": arxiv_id})
     if resp.status_code != 200:
         raise LeafwrightError(f"arXiv API returned HTTP {resp.status_code} for {arxiv_id}{_hint(resp)}")
     entries = parse_entries(resp.text)

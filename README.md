@@ -8,7 +8,7 @@ It targets the failure strong models still have: not inventing papers, but
 misremembering a detail from an appendix or a table. The agent copies a quote from the
 page while it writes, and leafwright verifies the quote is really there.
 
-Status: milestones 1-4 of the [design doc](https://claude.ai/artifact/6dbHBZvGUfyvX7hRzgLscm).
+Status: milestones 1-4 of the [design doc](https://claude.ai/artifact/6dbHBZvGUfyvX7hRzgLscm), and the benchmark of milestone 5 ([bench/](bench/README.md)); its results are not in yet.
 Overleaf sync through leafwright comes next.
 
 ## What's in this repo
@@ -17,6 +17,7 @@ Overleaf sync through leafwright comes next.
 | --- | --- | --- | --- |
 | `src/leafwright/` | The `leafwright` CLI: sources, claims, runs, build, check | Python | MIT |
 | `src/leafwright/sources/` | Finding papers beyond arXiv: DOI, OpenReview and proceedings resolvers (from paperfetch), OpenAlex search and venues, supplementary material | Python | MIT |
+| `bench/` | The detail-recall benchmark: questions on 30 papers, each checked against its page, and the harness that scores agents with and without leafwright. See [bench/README.md](bench/README.md) | Python, YAML | MIT |
 | `skills/leafwright/` | Agent skill (SKILL.md) with the working rules; `init` writes the same text into each project as AGENTS.md | Markdown | MIT |
 | `wireleaf/` | `olsyncd`, the Overleaf live-sync daemon that keeps `paper/` in sync with an Overleaf project. See [wireleaf/README.md](wireleaf/README.md) | TypeScript | AGPL-3.0 |
 
@@ -102,6 +103,9 @@ through OpenAlex; anything less than an exact match lists candidates instead of 
 
 - **The PDF** comes from the best open copy. For a DOI that is often the arXiv preprint,
   because publisher sites block downloads. Page numbers refer to the PDF in `refs/`.
+  arXiv papers are pinned to a version (`refs.txt` records `.../abs/1706.03762v7`), so
+  `ref sync` on another machine fetches the same PDF and claims keep their pages. Add
+  `1706.03762v5` to choose a version.
 - **The venue**: for arXiv papers, OpenAlex finds the published version (NeurIPS, ICML...)
   and `refs.bib` cites it as `@inproceedings` with the proceedings' own name, keeping the
   eprint fields. Papers whose published version OpenAlex keeps as a separate record stay

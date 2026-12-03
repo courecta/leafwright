@@ -1,0 +1,1483 @@
+# Detail-recall questions. Pages are pages of the arXiv PDF version pinned in papers.yaml.
+# Check them with `python bench/recall.py verify`; see AUTHORING.md for how they're written.
+
+- id: vaswani2017attention/p100-tflops
+  paper: vaswani2017attention
+  question: When estimating training FLOPs for the translation models, what sustained single-precision capacity
+    (in TFLOPS) did the authors assume for a P100 GPU?
+  answer: '9.5'
+  kind: number
+  where: footnote
+  evidence:
+    page: 8
+    quote: We used values of 2.8, 3.7, 6.0 and 9.5 TFLOPS for K80, K40, M40 and P100, respectively.
+- id: vaswani2017attention/single-head-bleu
+  paper: vaswani2017attention
+  question: In the Transformer architecture-variation ablation (rows A, newstest2013 dev), what BLEU does the single-head
+    variant (h = 1, dk = dv = 512) get?
+  answer: '24.9'
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: 1 512 512 5.29 24.9
+- id: vaswani2017attention/big-params
+  paper: vaswani2017attention
+  question: How many parameters (in millions) does the Transformer "big" configuration have, as listed in the table
+    of architecture variations?
+  answer: '213'
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: 300K 4.33 26.4 213
+- id: vaswani2017attention/parsing-semisup-f1
+  paper: vaswani2017attention
+  question: What WSJ Section 23 F1 does the 4-layer Transformer reach on English constituency parsing in the semi-supervised
+    setting?
+  answer: '92.7'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: Transformer (4 layers) semi-supervised 92.7
+- id: vaswani2017attention/parsing-beam
+  paper: vaswani2017attention
+  question: What beam size did the authors use at inference for English constituency parsing with the Transformer?
+  answer: '21'
+  kind: number
+  where: body
+  evidence:
+    page: 10
+    quote: We used a beam size of 21 and α = 0.3 for both WSJ only and the semi-supervised setting.
+- id: devlin2018bert/large-tpu-chips
+  paper: devlin2018bert
+  question: How many TPU chips in total were used to pre-train BERT-LARGE?
+  answer: '64'
+  kind: number
+  where: appendix
+  evidence:
+    page: 13
+    quote: Training of BERTLARGE was performed on 16 Cloud TPUs (64 TPU chips total).
+- id: devlin2018bert/seq128-fraction
+  paper: devlin2018bert
+  question: For what percentage of pre-training steps did BERT use a sequence length of 128 (before switching to
+    512)?
+  answer: 90%
+  kind: number
+  where: appendix
+  evidence:
+    page: 13
+    quote: we pre-train the model with sequence length of 128 for 90% of the steps.
+- id: devlin2018bert/mask-only-ner-feature
+  paper: devlin2018bert
+  question: In BERT's ablation over masking strategies, what NER dev F1 does the feature-based approach get when
+    100% of target tokens are replaced with [MASK] (0% SAME, 0% RND)?
+  answer: '94.0'
+  kind: number
+  where: table
+  evidence:
+    page: 16
+    quote: 100% 0% 0% 84.3 94.9 94.0
+- id: devlin2018bert/ner-embeddings-only
+  paper: devlin2018bert
+  question: In the CoNLL-2003 NER feature-based experiments with BERT-BASE, what dev F1 does using only the embeddings
+    layer as features achieve?
+  answer: '91.0'
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: Embeddings 91.0
+- id: devlin2018bert/size-ablation-ppl
+  paper: devlin2018bert
+  question: In BERT's model-size ablation, what masked LM perplexity is reported for the configuration with 6 layers,
+    hidden size 768 and 3 attention heads?
+  answer: '5.24'
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: 6 768 3 5.24 80.6 82.2 90.7
+- id: he2015deep/resnet44-params
+  paper: he2015deep
+  question: How many parameters does the 44-layer ResNet trained on CIFAR-10 have?
+  answer: 0.66M
+  kind: number
+  where: table
+  evidence:
+    page: 7
+    quote: ResNet 44 0.66M 7.17
+- id: he2015deep/shared-conv-layers
+  paper: he2015deep
+  question: For Faster R-CNN detection with ResNet-101, how many conv layers (those with stride at most 16 pixels)
+    compute the full-image shared feature maps?
+  answer: '91'
+  kind: number
+  where: appendix
+  evidence:
+    page: 10
+    quote: totally 91 conv layers in ResNet-101
+- id: he2015deep/coco-iterations
+  paper: he2015deep
+  question: For the MS COCO detection models, for how many iterations are the RPN and Fast R-CNN steps trained at
+    learning rate 0.001 (before dropping to 0.0001)?
+  answer: 240k
+  accept:
+  - '240000'
+  kind: number
+  where: appendix
+  evidence:
+    page: 10
+    quote: trained for 240k iterations with a learn- ing rate of 0.001
+- id: he2015deep/imagenet-det-val2
+  paper: he2015deep
+  question: What mAP does the single ResNet-101 model (ILSVRC'15) reach on the val2 split of ImageNet detection?
+  answer: '60.5'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: our single model (ILSVRC’15) 60.5 58.8
+- id: he2015deep/loc-gt-dense
+  paper: he2015deep
+  question: For ImageNet localization, what LOC error on ground-truth class does RPN with ResNet-101 achieve with
+    dense (fully convolutional, multi-scale) testing?
+  answer: '11.7'
+  kind: number
+  where: table
+  evidence:
+    page: 12
+    quote: RPN ResNet-101 dense 11.7
+- id: brown2020language/pareto-alpha
+  paper: brown2020language
+  question: In the Common Crawl quality filtering for GPT-3, what value of α was used for the Pareto-distributed
+    resampling threshold?
+  answer: '9'
+  kind: number
+  where: appendix
+  evidence:
+    page: 43
+    quote: We chose α = 9 in order to take mostly documents the classiﬁer scored highly
+- id: brown2020language/lr-warmup-tokens
+  paper: brown2020language
+  question: Over how many tokens is GPT-3's linear learning-rate warmup?
+  answer: 375 million
+  accept:
+  - 375M
+  kind: number
+  where: appendix
+  evidence:
+    page: 43
+    quote: There is a linear LR warmup over the ﬁrst 375 million tokens.
+- id: brown2020language/13b-dmodel
+  paper: brown2020language
+  question: What d_model is listed for the GPT-3 13B model in the table of model sizes and architectures?
+  answer: '5140'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: GPT-3 13B 13.0B 40 5140 40 128 2M
+- id: brown2020language/xl-pf-days
+  paper: brown2020language
+  question: In the appendix table of total training compute, how many petaflop/s-days are listed for GPT-3 XL?
+  answer: '2.75E+01'
+  accept:
+  - '27.5'
+  kind: number
+  where: table
+  evidence:
+    page: 46
+    quote: GPT-3 XL 2.75E+01 2.38E+21 1,320
+- id: brown2020language/large-excluded
+  paper: brown2020language
+  question: In the human detection study of ~200-word generated news articles, how many participants were excluded
+    from the GPT-3 Large experiment?
+  answer: '24'
+  kind: number
+  where: table
+  evidence:
+    page: 47
+    quote: GPT-3 Large 81 24 46:28:2 37 216:200
+- id: radford2021learning/weight-decay
+  paper: radford2021learning
+  question: What weight decay is listed among CLIP's common training hyperparameters?
+  answer: '0.2'
+  kind: number
+  where: table
+  evidence:
+    page: 48
+    quote: Weight decay 0.2 Warm-up iterations 2000
+- id: radford2021learning/rn50x64-blocks
+  paper: radford2021learning
+  question: What are the ResNet stage block counts for the CLIP RN50x64 image encoder?
+  answer: (3, 15, 36, 10)
+  kind: number
+  where: table
+  evidence:
+    page: 48
+    quote: RN50x64 3.6 × 10−4 1024 448 (3, 15, 36, 10)
+- id: radford2021learning/vitl14-336-lr
+  paper: radford2021learning
+  question: What learning rate is listed for the CLIP ViT-L/14-336px model?
+  answer: 2 × 10^-5
+  accept:
+  - 2e-5
+  kind: number
+  where: table
+  evidence:
+    page: 48
+    quote: ViT-L/14-336px 2 × 10−5 768 336
+- id: radford2021learning/birdsnap-test-size
+  paper: radford2021learning
+  question: How many test images does the Birdsnap dataset have in CLIP's list of datasets examined for linear probes?
+  answer: 2,149
+  kind: number
+  where: table
+  evidence:
+    page: 39
+    quote: Birdsnap 500 42,283 2,149
+- id: radford2021learning/lambda-sweep-steps
+  paper: radford2021learning
+  question: In CLIP's linear-probe evaluation, over how many logarithmically spaced steps is the L2 regularization
+    strength λ swept?
+  answer: '96'
+  kind: number
+  where: appendix
+  evidence:
+    page: 38
+    quote: over the range between 10−6 and 106, with 96 log- arithmically spaced steps
+- id: dosovitskiy2020image/no-pos-emb-5shot
+  paper: dosovitskiy2020image
+  question: In the ViT paper's positional-embedding ablation with ViT-B/16 (ImageNet 5-shot linear evaluation),
+    what score does the model with no positional embedding get?
+  answer: '0.61382'
+  kind: number
+  where: table
+  evidence:
+    page: 17
+    quote: No Pos. Emb. 0.61382 N/A N/A
+- id: dosovitskiy2020image/vit-h14-exaflops
+  paper: dosovitskiy2020image
+  question: In the ViT paper's detailed model-scaling results, what pre-training compute (in exaFLOPs) is listed
+    for ViT-H/14 pre-trained on JFT-300M for 14 epochs?
+  answer: '4262'
+  kind: number
+  where: table
+  evidence:
+    page: 15
+    quote: ViT-H/14 14 88.08 90.36 99.50 94.71 97.11 99.71 4262
+- id: dosovitskiy2020image/resnet50-sgd-imagenet
+  paper: dosovitskiy2020image
+  question: In the ViT paper's comparison of pre-training ResNets on JFT with Adam versus SGD, what ImageNet fine-tuning
+    accuracy (%) does ResNet50 reach when pre-trained with SGD?
+  answer: '78.24'
+  kind: number
+  where: table
+  evidence:
+    page: 16
+    quote: ImageNet 77.54 78.24 84.97 84.37
+- id: dosovitskiy2020image/i21k-weight-decay
+  paper: dosovitskiy2020image
+  question: What weight decay does the ViT paper use when pre-training ViT-B/{16,32} on ImageNet-21k?
+  answer: '0.03'
+  kind: number
+  where: table
+  evidence:
+    page: 13
+    quote: ImageNet-21k 90 10−3 linear 0.03 0.1
+- id: dosovitskiy2020image/masked-patch-corruption
+  paper: dosovitskiy2020image
+  question: In the ViT paper's preliminary masked patch prediction self-supervision experiments, what percentage
+    of patch embeddings is corrupted?
+  answer: '50'
+  kind: number
+  where: appendix
+  evidence:
+    page: 14
+    quote: To do so we corrupt 50% of patch embeddings
+- id: kingma2014adam/adamax-default-stepsize
+  paper: kingma2014adam
+  question: What default stepsize alpha does the Adam paper recommend for its AdaMax variant?
+  answer: '0.002'
+  kind: number
+  where: body
+  evidence:
+    page: 9
+    quote: Good default settings for the tested machine learning problems are α = 0.002
+- id: kingma2014adam/vae-latent-dim
+  paper: kingma2014adam
+  question: In the Adam paper's bias-correction experiment with a variational auto-encoder, what is the dimensionality
+    of the spherical Gaussian latent variable?
+  answer: '50'
+  kind: number
+  where: body
+  evidence:
+    page: 8
+    quote: a 50-dimensional spherical Gaussian latent variable
+- id: kingma2014adam/cifar-convnet-epochs
+  paper: kingma2014adam
+  question: Over how many epochs does the Adam paper plot the full training cost of its CIFAR-10 convolutional network
+    (the c64-c64-c128-1000 architecture)?
+  answer: '45'
+  kind: number
+  where: figure
+  evidence:
+    page: 7
+    quote: (right) Training cost over 45 epochs. CIFAR-10 with c64-c64-c128-1000 architecture.
+- id: kingma2014adam/imdb-bow-size
+  paper: kingma2014adam
+  question: In the Adam paper's logistic regression experiment on IMDB movie reviews, how many dimensions do the
+    bag-of-words feature vectors have?
+  answer: 10,000
+  accept:
+  - '10000'
+  - 10k
+  kind: number
+  where: figure
+  evidence:
+    page: 6
+    quote: IMDB movie reviews with 10,000 bag-of-words (BoW) feature vectors
+    also_pages:
+    - 5
+- id: ioffe2015batch/bn-baseline-steps
+  paper: ioffe2015batch
+  question: In the Batch Normalization paper, how many training steps (in millions) does BN-Baseline need to reach
+    Inception's maximum accuracy of 72.2%?
+  answer: '13.3'
+  kind: number
+  where: table
+  evidence:
+    page: 7
+    quote: BN-Baseline 13.3 · 106 72.7%
+  accept:
+  - 13.3 million
+- id: ioffe2015batch/multicrop-top1
+  paper: ioffe2015batch
+  question: In the Batch Normalization paper's ImageNet comparison, what top-1 error does a single BN-Inception
+    model achieve with multicrop (144 crops) evaluation?
+  answer: '21.99'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: BN-Inception multicrop 224 144 1 21.99%
+- id: ioffe2015batch/inception-4a-1x1
+  paper: ioffe2015batch
+  question: In the Inception variant used in the Batch Normalization paper, how many 1x1 filters does the inception
+    (4a) module have?
+  answer: '224'
+  kind: number
+  where: appendix
+  evidence:
+    page: 11
+    quote: inception (4a) 14×14×576 3 224
+- id: ioffe2015batch/depth-multiplier
+  paper: ioffe2015batch
+  question: The Inception variant in the Batch Normalization paper uses a separable convolution on its first convolutional
+    layer; what depth multiplier does it use?
+  answer: '8'
+  kind: number
+  where: appendix
+  evidence:
+    page: 10
+    quote: Our model employed separable convolution with depth multiplier 8 on the first convolutional layer
+- id: ioffe2015batch/mnist-minibatch
+  paper: ioffe2015batch
+  question: In the Batch Normalization paper's MNIST experiment, how many examples per mini-batch were used?
+  answer: '60'
+  kind: number
+  where: body
+  evidence:
+    page: 6
+    quote: We trained the network for 50000 steps, with 60 examples per mini-batch.
+- id: goodfellow2014generative/tfd-parzen
+  paper: goodfellow2014generative
+  question: What Parzen window-based log-likelihood estimate does the original GAN paper report for adversarial
+    nets on the Toronto Face Database (TFD)?
+  answer: '2057'
+  kind: number
+  where: table
+  evidence:
+    page: 6
+    quote: Adversarial nets 225 ± 2 2057 ± 26
+- id: goodfellow2014generative/deep-gsn-mnist
+  paper: goodfellow2014generative
+  question: In the original GAN paper's Parzen window log-likelihood comparison, what MNIST estimate is listed for
+    the Deep GSN baseline?
+  answer: '214'
+  kind: number
+  where: table
+  evidence:
+    page: 6
+    quote: Deep GSN [6] 214 ± 1.1 1890 ± 29
+- id: goodfellow2014generative/discriminator-steps-k
+  paper: goodfellow2014generative
+  question: In the original GAN paper's training algorithm, what value of k (discriminator steps per generator step)
+    was used in the experiments?
+  answer: '1'
+  kind: number
+  where: body
+  evidence:
+    page: 4
+    quote: We used k = 1, the least expensive option, in our experiments.
+- id: goodfellow2014generative/fig2-panel-b
+  paper: goodfellow2014generative
+  question: The original GAN paper's figure of model samples has four panels a) to d); which dataset is shown in
+    panel b)?
+  answer: TFD
+  accept:
+  - Toronto Face Database
+  - Toronto Face Dataset
+  kind: text
+  where: figure
+  evidence:
+    page: 6
+    quote: a) MNIST b) TFD c) CIFAR-10 (fully connected model)
+- id: ho2020denoising/mu-learned-sigma-fid
+  paper: ho2020denoising
+  question: In the DDPM paper's ablation of reverse process parameterization on unconditional CIFAR10, what FID
+    does the mu-tilde prediction baseline get when trained on the true variational bound L with a learned diagonal
+    Sigma?
+  answer: '23.69'
+  kind: number
+  where: table
+  evidence:
+    page: 5
+    quote: L, learned diagonal Σ 7.28±0.10 23.69
+- id: ho2020denoising/lsun-cat-fid
+  paper: ho2020denoising
+  question: What FID does the DDPM paper report for its L_simple model on LSUN Cat 256x256?
+  answer: '19.75'
+  kind: number
+  where: table
+  evidence:
+    page: 13
+    quote: Ours (Lsimple) 6.36 7.89 19.75
+    also_pages:
+    - 25
+- id: ho2020denoising/rd-distortion-500
+  paper: ho2020denoising
+  question: In the DDPM paper's unconditional CIFAR10 test-set rate-distortion values, what distortion (RMSE on
+    a [0, 255] scale) is listed at reverse process time T - t + 1 = 500?
+  answer: '38.03236'
+  kind: number
+  where: table
+  evidence:
+    page: 13
+    quote: 500 0.00716 38.03236
+- id: ho2020denoising/cifar-params
+  paper: ho2020denoising
+  question: How many parameters (in millions) does the DDPM paper's CIFAR10 model have?
+  answer: '35.7'
+  kind: number
+  where: appendix
+  evidence:
+    page: 14
+    quote: Our CIFAR10 model has 35.7 million parameters
+  accept:
+  - 35.7 million
+- id: ho2020denoising/lsun-church-steps
+  paper: ho2020denoising
+  question: For how many training steps (in millions) was the DDPM LSUN Church model trained?
+  answer: '1.2'
+  accept:
+  - 1.2M
+  - 1,200,000
+  kind: number
+  where: appendix
+  evidence:
+    page: 14
+    quote: LSUN Cat for 1.8M steps, and LSUN Church for 1.2M steps
+- id: raffel2019exploring/repeat-2e25-superglue
+  paper: raffel2019exploring
+  question: In the T5 paper's experiment on repeating pre-training data, what SuperGLUE score does the baseline
+    model reach when pre-trained on only the first 2^25 tokens of C4 (repeated 1,024 times)?
+  answer: '64.76'
+  kind: number
+  where: table
+  evidence:
+    page: 28
+    quote: 225 1,024 79.55 18.57 76.27 64.76 26.38 39.56 26.80
+    also_pages:
+    - 57
+- id: raffel2019exploring/adapter-512-ende
+  paper: raffel2019exploring
+  question: In the T5 paper's comparison of fine-tuning methods that update only a subset of parameters, what WMT
+    English-to-German BLEU score is reported for adapter layers with inner dimensionality d = 512?
+  answer: '23.45'
+  kind: number
+  where: table
+  evidence:
+    page: 30
+    quote: Adapter layers, d = 512 81.54 17.78 79.18 64.30 23.45 33.98 25.81
+    also_pages:
+    - 57
+- id: raffel2019exploring/scaling-2x-size-2x-steps-squad
+  paper: raffel2019exploring
+  question: In the T5 paper's comparison of ways to scale up the baseline with 4x compute, what SQuAD score does
+    the "2x size, 2x training steps" variant achieve?
+  answer: '84.18'
+  kind: number
+  where: table
+  evidence:
+    page: 35
+    quote: 2× size, 2× training steps 86.18 19.66 84.18 77.18 27.52 41.03 28.19
+    also_pages:
+    - 57
+- id: raffel2019exploring/arch-6-layers-superglue
+  paper: raffel2019exploring
+  question: In the T5 paper's comparison of architectural variants, what SuperGLUE score does the "Enc-dec, 6 layers"
+    model trained with the denoising objective achieve?
+  answer: '68.42'
+  kind: number
+  where: table
+  evidence:
+    page: 20
+    quote: Enc-dec, 6 layers Denoising P M/2 80.88 18.97 77.59 68.42
+    also_pages:
+    - 57
+- id: raffel2019exploring/artificial-unlabeled-size-3b
+  paper: raffel2019exploring
+  question: For the final T5 models' multi-task pre-training with example-proportional mixing, what artificial data
+    set size is substituted for the unlabeled data for the 3B model?
+  answer: '33500000'
+  accept:
+  - 33.5 million
+  kind: number
+  where: body
+  evidence:
+    page: 37
+    quote: 8,660,000 for Large, 33,500,000 for 3B, and 133,000,000 for 11B
+- id: liu2019roberta/base-warmup-steps
+  paper: liu2019roberta
+  question: How many warmup steps are used when pretraining RoBERTa-BASE (according to the paper's pretraining hyperparameter
+    table)?
+  answer: '24000'
+  accept:
+  - 24k
+  kind: number
+  where: appendix
+  evidence:
+    page: 13
+    quote: Attention Dropout 0.1 0.1 Warmup Steps 30k 24k Peak Learning Rate
+- id: liu2019roberta/squad-finetune-lr
+  paper: liu2019roberta
+  question: What learning rate is used for finetuning RoBERTa-LARGE on SQuAD?
+  answer: '1.5e-5'
+  kind: number
+  where: appendix
+  evidence:
+    page: 13
+    quote: Hyperparam RACE SQuAD GLUE Learning Rate 1e-5 1.5e-5
+- id: liu2019roberta/rte-pretrain-500k
+  paper: liu2019roberta
+  question: What RTE development-set accuracy does RoBERTa-LARGE reach in the "+ pretrain longer 500k" configuration
+    of the GLUE dev results by configuration?
+  answer: '86.6'
+  kind: number
+  where: table
+  evidence:
+    page: 13
+    quote: + pretrain longer 500k 90.2 94.7 92.2 86.6 96.4 90.9 68.0 92.4
+    also_pages:
+    - 8
+- id: liu2019roberta/static-mask-squad2
+  paper: liu2019roberta
+  question: In RoBERTa's comparison of static and dynamic masking for BERT-BASE, what SQuAD 2.0 F1 does their reimplementation
+    with static masking get?
+  answer: '78.3'
+  kind: number
+  where: table
+  evidence:
+    page: 4
+    quote: 'Our reimplementation: static 78.3 84.3 92.5'
+- id: liu2019roberta/doc-sentences-race
+  paper: liu2019roberta
+  question: In RoBERTa's comparison of input formats for base models pretrained on BookCorpus and Wikipedia, what
+    RACE accuracy does the DOC-SENTENCES format (without NSP loss) get?
+  answer: '65.6'
+  kind: number
+  where: table
+  evidence:
+    page: 5
+    quote: DOC-SENTENCES 90.6/79.7 84.7 92.7 65.6
+- id: touvron2023llama/wikipedia-epochs
+  paper: touvron2023llama
+  question: In LLaMA's pre-training data mixture, how many epochs are performed on the Wikipedia subset when training
+    on 1.4T tokens?
+  answer: '2.45'
+  kind: number
+  where: table
+  evidence:
+    page: 2
+    quote: Wikipedia 4.5% 2.45 83 GB
+- id: touvron2023llama/13b-gpu-hours
+  paper: touvron2023llama
+  question: How many GPU-hours does the LLaMA paper report for training LLaMA-13B in its carbon footprint table?
+  answer: '135168'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: LLaMA-13B A100-80GB 400W 135,168 59 MWh 23
+- id: touvron2023llama/truthfulqa-33b-inf
+  paper: touvron2023llama
+  question: On TruthfulQA, what fraction of truthful*informative answers does LLaMA-33B get?
+  answer: '0.48'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: LLaMA 7B 0.33 0.29 13B 0.47 0.41 33B 0.52 0.48
+- id: touvron2023llama/winogender-65b-his-gotcha
+  paper: touvron2023llama
+  question: On WinoGender, what co-reference accuracy does LLaMA-65B get on the "his/him/he" gotcha examples?
+  answer: '63.3'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: his/him/he (gotcha) 55.0 55.8 55.8 63.3
+- id: touvron2023llama/nq-33b-zero-shot
+  paper: touvron2023llama
+  question: What 0-shot exact-match score does LLaMA-33B get on NaturalQuestions?
+  answer: '24.9'
+  kind: number
+  where: table
+  evidence:
+    page: 4
+    quote: 13B 20.1 23.4 28.1 31.9 33B 24.9 28.3 32.9 36.0
+- id: hoffmann2022training/wikipedia-epochs
+  paper: hoffmann2022training
+  question: In the MassiveText data makeup used for Chinchilla, how many epochs of the Wikipedia subset are used
+    in 1.4T tokens?
+  answer: '3.40'
+  kind: number
+  where: appendix
+  evidence:
+    page: 22
+    quote: Wikipedia 0.001 TB 6M 1% (2%) 3.40
+- id: hoffmann2022training/approach1-small-max-lr
+  paper: hoffmann2022training
+  question: In the Chinchilla paper's Approach 1 (fixing model sizes and varying training sequences), what maximum
+    learning rate is used for the smallest models?
+  answer: 2e-4
+  kind: number
+  where: appendix
+  evidence:
+    page: 24
+    quote: We use a maximum learning rate of 2 × 10−4 for the smallest models
+- id: hoffmann2022training/pile-github-bpb
+  paper: hoffmann2022training
+  question: What bits-per-byte does Chinchilla (70B) achieve on the github subset of The Pile?
+  answer: '0.337'
+  kind: number
+  where: appendix
+  evidence:
+    page: 30
+    quote: github 0.337 0.377 0.358
+- id: hoffmann2022training/approach3-67b-tokens
+  paper: hoffmann2022training
+  question: According to the Chinchilla paper's Approach 3 projections, how many training tokens are compute-optimal
+    for a 67 billion parameter model?
+  answer: 4.1 trillion
+  kind: number
+  where: appendix
+  evidence:
+    page: 26
+    quote: 67 Billion 6.88e+23 1.7 Trillion 1.71e+24 4.1 Trillion
+- id: hoffmann2022training/kaplan-comparison-batch
+  paper: hoffmann2022training
+  question: In the Chinchilla paper's small-scale head-to-head comparison against the Kaplan et al. (2020) prediction
+    at 10^21 FLOPs, what batch size in tokens is used for both models?
+  answer: '500000'
+  accept:
+  - 0.5 million
+  kind: number
+  where: appendix
+  evidence:
+    page: 26
+    quote: For both models, we use a batch size of 0.5M tokens
+- id: ouyang2022training/sft-175b-lr
+  paper: ouyang2022training
+  question: What learning rate is used for SFT training of the 175B model in the InstructGPT paper?
+  answer: '5.03e-6'
+  kind: number
+  where: appendix
+  evidence:
+    page: 40
+    quote: For 175B, we use a LR of 5.03e-6 and a batch size of 8
+- id: ouyang2022training/labelers-southeast-asian
+  paper: ouyang2022training
+  question: In the InstructGPT labeler demographic survey, what percentage of labelers identified as Southeast Asian?
+  answer: '52.6'
+  kind: number
+  where: appendix
+  evidence:
+    page: 40
+    quote: White / Caucasian 31.6% Southeast Asian 52.6%
+- id: ouyang2022training/labelers-glad-strongly-agree
+  paper: ouyang2022training
+  question: In the InstructGPT labeler satisfaction survey, what percentage of labelers strongly agreed with "Overall,
+    I'm glad I did this task"?
+  answer: '78.9'
+  kind: number
+  where: appendix
+  evidence:
+    page: 41
+    quote: Overall, I’m glad I did this task. Strongly agree 78.9%
+- id: ouyang2022training/ppo-ema-decay
+  paper: ouyang2022training
+  question: In InstructGPT's RLHF (PPO) training, what decay rate is used for the exponential moving average of
+    the weights?
+  answer: '0.992'
+  kind: number
+  where: appendix
+  evidence:
+    page: 42
+    quote: Exponential moving averages of the weights are applied, with a decay rate of 0.992
+- id: ouyang2022training/rm-train-customer-prompts
+  paper: ouyang2022training
+  question: How many customer (API) prompts are in the InstructGPT reward model training split?
+  answer: '26584'
+  kind: number
+  where: table
+  evidence:
+    page: 33
+    quote: train customer 1,430 train customer 26,584
+- id: hu2021lora/deberta-cola-seqlen
+  paper: hu2021lora
+  question: In the LoRA hyperparameters for DeBERTa XXL on GLUE, what maximum sequence length is used for CoLA?
+  answer: '64'
+  kind: number
+  where: table
+  evidence:
+    page: 20
+    quote: Max Seq. Len. 256 128 128 64 512
+- id: hu2021lora/roberta-base-cola-epochs
+  paper: hu2021lora
+  question: In the LoRA hyperparameters for RoBERTa base on GLUE, for how many epochs is LoRA trained on CoLA?
+  answer: '80'
+  kind: number
+  where: table
+  evidence:
+    page: 19
+    quote: '# Epochs 30 60 30 80 25 25 80 40'
+- id: hu2021lora/gpt2-warmup-steps
+  paper: hu2021lora
+  question: How many warmup steps are used when training GPT-2 with LoRA on E2E, WebNLG and DART?
+  answer: '500'
+  kind: number
+  where: table
+  evidence:
+    page: 20
+    quote: 'Batch Size 8 # Epoch 5 Warmup Steps 500'
+- id: hu2021lora/gpt3-adapterh-r64-params
+  paper: hu2021lora
+  question: In the GPT-3 hyperparameter analysis on WikiSQL and MNLI, how many trainable parameters (in millions)
+    does AdapterH with r = 64 have?
+  answer: '304.4'
+  kind: number
+  where: table
+  evidence:
+    page: 23
+    quote: r = 64 304.4 M 72.6 91.5
+- id: hu2021lora/gpt3-samsum-seqlen
+  paper: hu2021lora
+  question: What sequence length is used for SAMSum in the GPT-3 experiments?
+  answer: '2048'
+  kind: number
+  where: appendix
+  evidence:
+    page: 20
+    quote: 768 for MNLI (Williams et al., 2018), and 2048 for SAMSum
+- id: kaplan2020scaling/chars-per-token
+  paper: kaplan2020scaling
+  question: According to the paper, how many characters per token does the WebText2 dataset have?
+  answer: '4.3'
+  kind: number
+  where: footnote
+  evidence:
+    page: 18
+    quote: the WebText2 dataset has 1.4 tokens per word and 4.3 characters per token
+- id: kaplan2020scaling/lns-alpha-n
+  paper: kaplan2020scaling
+  question: In the table of fits to L(N, S), the loss as a function of model size and training steps, what value
+    is given for the exponent alpha_N?
+  answer: '0.077'
+  kind: number
+  where: table
+  evidence:
+    page: 14
+    quote: Value 0.077 0.76
+- id: kaplan2020scaling/early-stopping-model-size
+  paper: kaplan2020scaling
+  question: In the appendix figure showing train and test loss for models trained on different sized dataset subsamples,
+    what parameter count (in millions) do those models have?
+  answer: '300'
+  kind: number
+  where: figure
+  evidence:
+    page: 23
+    quote: We display train and test loss for a series of 300M parameter models trained on different sized dataset
+      sub-samples
+- id: kaplan2020scaling/run-to-run-variation
+  paper: kaplan2020scaling
+  question: In the learning-rate-schedule experiments on a small model, what run-to-run variation in the loss do
+    the authors report?
+  answer: '0.05'
+  kind: number
+  where: figure
+  evidence:
+    page: 26
+    quote: Run-to-run variation is at the level of 0.05 in the loss
+- id: kaplan2020scaling/lr-rule-constant
+  paper: kaplan2020scaling
+  question: The rule of thumb used to set the learning rate as a function of model size N has the form LR(N) ≈ a
+    − b·log(N). What is the constant term a?
+  answer: '0.003239'
+  kind: number
+  where: appendix
+  evidence:
+    page: 26
+    quote: LR(N) ≈0.003239 + −0.0001395 log(N)
+- id: he2021masked/layerwise-lr-decay
+  paper: he2021masked
+  question: What layer-wise learning-rate decay is used in the default end-to-end fine-tuning setting of MAE on
+    ImageNet?
+  answer: '0.75'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: layer-wise lr decay [10, 2] 0.75
+- id: he2021masked/linprobe-batch
+  paper: he2021masked
+  question: What batch size does MAE's linear probing setting use with the LARS optimizer?
+  answer: '16384'
+  kind: number
+  where: table
+  evidence:
+    page: 11
+    quote: optimizer momentum 0.9 batch size 16384
+- id: he2021masked/vith-scratch-no-ema
+  paper: he2021masked
+  question: With the authors' recipe for supervised training of ViT-H from scratch on ImageNet-1K, what top-1 accuracy
+    is obtained without EMA?
+  answer: '80.9'
+  kind: number
+  where: appendix
+  evidence:
+    page: 12
+    quote: 83.1% for ViT-H (80.9% w/o EMA)
+- id: he2021masked/ade20k-batch
+  paper: he2021masked
+  question: What batch size is used when fine-tuning UperNet end-to-end for semantic segmentation on ADE20K?
+  answer: '16'
+  kind: number
+  where: appendix
+  evidence:
+    page: 12
+    quote: We fine-tune end-to-end for 100 epochs with a batch size of 16.
+- id: he2021masked/in-a-vith448
+  paper: he2021masked
+  question: In MAE's robustness evaluation on ImageNet variants, what top-1 accuracy does the ViT-H model at 448
+    resolution reach on IN-Adversarial?
+  answer: '76.7'
+  kind: number
+  where: table
+  evidence:
+    page: 12
+    quote: IN-Adversarial [28] 35.9 57.1 68.2 76.7
+- id: chen2020simple/blur-kernel-size
+  paper: chen2020simple
+  question: In SimCLR's Gaussian blur augmentation, what is the kernel size as a percentage of the image height/width?
+  answer: '10'
+  kind: number
+  where: appendix
+  evidence:
+    page: 13
+    quote: the kernel size is set to be 10% of the image height/width
+- id: chen2020simple/b256-e100-sqrt
+  paper: chen2020simple
+  question: In SimCLR's comparison of linear vs. square-root learning-rate scaling, what top-1 linear evaluation
+    accuracy does the model trained with batch size 256 for 100 epochs reach with square-root LR scaling?
+  answer: '62.8'
+  kind: number
+  where: table
+  evidence:
+    page: 13
+    quote: 256 57.5 / 62.8
+- id: chen2020simple/finetune-1pct-epochs
+  paper: chen2020simple
+  question: For semi-supervised fine-tuning of SimCLR on 1% of ImageNet labels, for how many epochs is the model
+    fine-tuned?
+  answer: '60'
+  kind: number
+  where: appendix
+  evidence:
+    page: 15
+    quote: For 1% labeled data we fine-tune for 60 epochs
+- id: chen2020simple/linear-eval-lr
+  paper: chen2020simple
+  question: What learning rate does SimCLR's linear evaluation procedure (following the fine-tuning recipe) use?
+  answer: '1.6'
+  kind: number
+  where: appendix
+  evidence:
+    page: 15
+    quote: a larger learning rate of 1.6 (following LearningRate = 0.1 × BatchSize/256)
+- id: chen2020simple/4x-finetune-no-broader-aug
+  paper: chen2020simple
+  question: When fine-tuned on 100% of ImageNet labels, what top-1 accuracy does the SimCLR ResNet-50 (4×) model
+    reach if it was pretrained without the broader data augmentations?
+  answer: '80.1'
+  kind: number
+  where: footnote
+  evidence:
+    page: 14
+    quote: It is 80.1% top-1 / 95.2% top-5 without broader augmentations for pretraining SimCLR.
+- id: he2019momentum/cityscapes-crop
+  paper: he2019momentum
+  question: What crop size is used when training the FCN-based semantic segmentation model on Cityscapes in the
+    MoCo transfer experiments?
+  answer: '769'
+  kind: number
+  where: appendix
+  evidence:
+    page: 9
+    quote: The crop size is 513 on VOC and 769 on Cityscapes
+- id: he2019momentum/inat-finetune-lr
+  paper: he2019momentum
+  question: What learning rate is used when fine-tuning MoCo-pretrained models on iNaturalist 2018?
+  answer: '0.025'
+  kind: number
+  where: appendix
+  evidence:
+    page: 9
+    quote: Fine-tuning has a learning rate of 0.025 (vs. 0.1 from scratch)
+- id: he2019momentum/in1m-imagenet-finetune
+  paper: he2019momentum
+  question: After end-to-end fine-tuning on ImageNet-1000 classification, what accuracy does MoCo pre-trained on
+    IN-1M reach?
+  answer: '77.0'
+  kind: number
+  where: appendix
+  evidence:
+    page: 9
+    quote: we report that its accuracy is 77.0% after fine-tuning
+- id: he2019momentum/lvis-tuned-bn-1x
+  paper: he2019momentum
+  question: In the LVIS v0.5 ablation, what mask AP does the ImageNet-supervised baseline with tuned (not frozen)
+    BN get under the 1× schedule?
+  answer: '23.5'
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: super. IN-1M tuned 23.5 36.6 24.8
+- id: he2019momentum/coco-6x-ig1b-apmk
+  paper: he2019momentum
+  question: With a 6× COCO fine-tuning schedule (Mask R-CNN, R50-FPN), what mask AP (APmk) does MoCo pre-trained
+    on IG-1B reach?
+  answer: '38.7'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: 42.8 (+0.9) 63.2 (+0.7) 47.0 (+1.4) 38.7 (+0.7)
+- id: schulman2017proximal/mujoco-minibatch
+  paper: schulman2017proximal
+  question: What minibatch size does PPO use in the hyperparameters for the MuJoCo 1-million-timestep benchmark?
+  answer: '64'
+  kind: number
+  where: appendix
+  evidence:
+    page: 10
+    quote: Num. epochs 10 Minibatch size 64 Discount
+- id: schulman2017proximal/roboschool-epochs
+  paper: schulman2017proximal
+  question: How many epochs per update (Num. epochs) does PPO use in the hyperparameters for the Roboschool humanoid
+    experiments?
+  answer: '15'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: Num. epochs 15 Minibatch size 4096
+- id: schulman2017proximal/atari-entropy-coef
+  paper: schulman2017proximal
+  question: What entropy coefficient c2 does PPO use in its Atari experiments?
+  answer: '0.01'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: Entropy coeff. c2 (9) 0.01
+- id: schulman2017proximal/clip-0.3-score
+  paper: schulman2017proximal
+  question: In the continuous-control comparison of surrogate objectives (average normalized score over 21 runs
+    on 7 MuJoCo environments), what score does clipping with epsilon = 0.3 get?
+  answer: '0.70'
+  kind: number
+  where: table
+  evidence:
+    page: 6
+    quote: Clipping, ϵ = 0.3 0.70
+- id: schulman2017proximal/enduro-ppo
+  paper: schulman2017proximal
+  question: In the table of mean final scores (last 100 episodes, after 40M game frames) on 49 Atari games, what
+    score does PPO get on Enduro?
+  answer: '758.3'
+  kind: number
+  where: table
+  evidence:
+    page: 12
+    quote: Enduro 0.0 0.0 758.3
+- id: mnih2013playing/dqn-seaquest-avg
+  paper: mnih2013playing
+  question: What average total reward does DQN (the averaged result, not "DQN Best") get on Seaquest in the paper's
+    main comparison table?
+  answer: '1705'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: DQN 4092 168 470 20 1952 1705 581
+- id: mnih2013playing/dqn-best-enduro
+  paper: mnih2013playing
+  question: What score does "DQN Best" (the single best performing episode) get on Enduro?
+  answer: '661'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: DQN Best 5184 225 661 21 4500 1740 1075
+- id: mnih2013playing/human-qbert
+  paper: mnih2013playing
+  question: What human expert score on Q*bert does the paper report in its comparison table?
+  answer: '18900'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: Human 7456 31 368 −3 18900 28010 3690
+- id: mnih2013playing/epoch-updates
+  paper: mnih2013playing
+  question: In the training-progress plots (average reward and average Q on Breakout and Seaquest), how many minibatch
+    weight updates make up one training epoch?
+  answer: '50000'
+  kind: number
+  where: figure
+  evidence:
+    page: 7
+    quote: One epoch corresponds to 50000 minibatch weight updates
+- id: mnih2013playing/space-invaders-frameskip
+  paper: mnih2013playing
+  question: What frame-skip value k is used for Space Invaders (the one game that differs from the others)?
+  answer: '3'
+  kind: number
+  where: body
+  evidence:
+    page: 6
+    quote: We used k = 3 to make the lasers visible
+- id: liu2021swin/swin-s-stochastic-depth
+  paper: liu2021swin
+  question: For regular ImageNet-1K training from scratch, what stochastic depth rate is used for Swin-S?
+  answer: '0.3'
+  kind: number
+  where: appendix
+  evidence:
+    page: 9
+    quote: 0.2, 0.3, 0.5 for Swin-T, Swin-S, and Swin-B
+- id: liu2021swin/ade20k-warmup
+  paper: liu2021swin
+  question: For semantic segmentation on ADE20K with UperNet, how many iterations of linear warmup are used?
+  answer: '1500'
+  kind: number
+  where: appendix
+  evidence:
+    page: 10
+    quote: warmup of 1,500 iterations. Models are trained on 8 GPUs
+- id: liu2021swin/swin-b-384-throughput
+  paper: liu2021swin
+  question: In the ImageNet-1K results with different input image sizes, what throughput (images/s) does Swin-B
+    have at 384x384 input?
+  answer: '84.7'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: 82.2 219.5 83.9 127.6 84.5 84.7
+- id: liu2021swin/x101-64-sgd-apbox
+  paper: liu2021swin
+  question: In the comparison of SGD and AdamW for ResNe(X)t backbones with Cascade Mask R-CNN on COCO, what box
+    AP does X101-64x4d get with SGD?
+  answer: '48.8'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: X101-64x4d SGD 48.8 66.9 53.0
+- id: liu2021swin/swin-b-stage4-heads
+  paper: liu2021swin
+  question: In the detailed architecture specifications, how many attention heads does Swin-B use in stage 4?
+  answer: '32'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: dim 1024, head 32
+- id: carion2020end/grad-clip
+  paper: carion2020end
+  question: What maximal gradient norm is used for gradient clipping when training DETR?
+  answer: '0.1'
+  kind: number
+  where: appendix
+  evidence:
+    page: 23
+    quote: gradient clipping, with a maximal gradient norm of 0.1
+- id: carion2020end/no-encoder-ap
+  paper: carion2020end
+  question: In the encoder-size ablation of DETR, what AP does the model with 0 encoder layers get?
+  answer: '36.7'
+  kind: number
+  where: table
+  evidence:
+    page: 10
+    quote: 0 76/28 33.4M 36.7 57.4
+- id: carion2020end/no-spatial-pos-ap
+  paper: carion2020end
+  question: In the positional-encoding ablation, what AP does DETR get with no spatial positional encodings in either
+    encoder or decoder (output encodings learned at input)?
+  answer: '32.8'
+  kind: number
+  where: table
+  evidence:
+    page: 13
+    quote: none none learned at input 32.8 -7.8 55.2
+- id: carion2020end/detr-dc5-fps
+  paper: carion2020end
+  question: In the comparison with Faster R-CNN on COCO val, at how many FPS does DETR-DC5 (ResNet-50) run?
+  answer: '12'
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: DETR-DC5 187/12 41M 43.3
+- id: carion2020end/max-giraffes
+  paper: carion2020end
+  question: In the out-of-distribution generalization example for rare classes, what is the maximum number of giraffes
+    in any single training image?
+  answer: '13'
+  kind: number
+  where: figure
+  evidence:
+    page: 12
+    quote: no image in the training set has more than 13 giraffes
+    also_pages:
+    - 14
+- id: redmon2015you/yolo-vgg16-fps
+  paper: redmon2015you
+  question: In the comparison of detectors on PASCAL VOC 2007, at how many FPS does YOLO VGG-16 run?
+  answer: '21'
+  kind: number
+  where: table
+  evidence:
+    page: 6
+    quote: YOLO VGG-16 2007+2012 66.4 21
+- id: redmon2015you/voc2012-bottle
+  paper: redmon2015you
+  question: On the PASCAL VOC 2012 test leaderboard, what per-class AP does YOLO (alone) get on the bottle category?
+  answer: '22.7'
+  kind: number
+  where: table
+  evidence:
+    page: 7
+    quote: 57.9 77.0 67.2 57.7 38.3 22.7 68.3
+- id: redmon2015you/yolo-loc-error
+  paper: redmon2015you
+  question: In the VOC 2007 error analysis comparing Fast R-CNN and YOLO, what percentage of YOLO's top detections
+    are localization errors?
+  answer: '19.0'
+  kind: number
+  where: figure
+  evidence:
+    page: 6
+    quote: 'Background: 13.6% Loc: 19.0% Sim: 6.75%'
+- id: redmon2015you/people-art-dpm
+  paper: redmon2015you
+  question: On the People-Art dataset (person detection in artwork), what AP does DPM get?
+  answer: '32'
+  kind: number
+  where: figure
+  evidence:
+    page: 8
+    quote: DPM 43.2 37.8 0.458 32
+- id: redmon2015you/hsv-exposure-factor
+  paper: redmon2015you
+  question: During YOLO training augmentation, up to what factor are the exposure and saturation of the image randomly
+    adjusted in HSV color space?
+  answer: '1.5'
+  kind: number
+  where: body
+  evidence:
+    page: 4
+    quote: exposure and saturation of the im- age by up to a factor of 1.5
+- id: ronneberger2015u/fig1-output-size
+  paper: ronneberger2015u
+  question: In the U-Net architecture figure (the example with 32x32 pixels at the lowest resolution), what is the
+    x-y size of the output segmentation map for a 572 x 572 input tile?
+  answer: '388'
+  kind: number
+  where: figure
+  evidence:
+    page: 2
+    quote: 392 x 392 390 x 390 388 x 388
+- id: ronneberger2015u/weight-map-w0
+  paper: ronneberger2015u
+  question: In the U-Net weight map that emphasizes separation borders between touching cells, what value is used
+    for w0?
+  answer: '10'
+  kind: number
+  where: body
+  evidence:
+    page: 5
+    quote: In our experiments we set w0 = 10 and σ ≈5 pixels.
+- id: ronneberger2015u/dive-sci-rand
+  paper: ronneberger2015u
+  question: In the U-Net paper's ranking on the EM segmentation challenge (March 6th, 2015), what Rand error is
+    listed for the second-ranked group, DIVE-SCI?
+  answer: '0.0305'
+  kind: number
+  where: table
+  evidence:
+    page: 6
+    quote: DIVE-SCI 0.000355 0.0305 0.0584
+- id: ronneberger2015u/ciresan-submissions
+  paper: ronneberger2015u
+  question: According to the U-Net paper, how many different solutions did the authors of the algorithm with better
+    Rand error on the EM challenge (post-processing applied to Ciresan et al.'s probability map) submit to achieve
+    that result?
+  answer: '78'
+  kind: number
+  where: footnote
+  evidence:
+    page: 7
+    quote: The authors of this algorithm have submitted 78 diﬀerent solutions to achieve this result.
+- id: ronneberger2015u/kth-se-dic-hela
+  paper: ronneberger2015u
+  question: In the U-Net paper's ISBI cell tracking challenge 2015 results (IOU), what IOU does KTH-SE (2014) get
+    on the DIC-HeLa data set?
+  answer: '0.4607'
+  kind: number
+  where: table
+  evidence:
+    page: 7
+    quote: KTH-SE (2014) 0.7953 0.4607
+- id: ba2016layer/oe-ln-image-r1
+  paper: ba2016layer
+  question: In the Layer Normalization paper's MSCOCO order-embedding results (average over 5 test splits), what
+    image-retrieval R@1 does OE + LN achieve?
+  answer: '38.9'
+  kind: number
+  where: table
+  evidence:
+    page: 6
+    quote: OE + LN 48.5 80.6 89.8 5.1 38.9
+- id: ba2016layer/skipthought-month-cr
+  paper: ba2016layer
+  question: In the Layer Normalization paper's skip-thoughts results, what CR accuracy does the layer-normalized
+    model trained for 1 month (about 1.7M iterations, marked with a dagger) reach?
+  answer: '83.1'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: Ours + LN † 0.858 0.788 0.270 79.4 83.1 93.7 89.3
+- id: ba2016layer/handwriting-seq-length
+  paper: ba2016layer
+  question: For the handwriting sequence generation experiment in the Layer Normalization paper, what sequence length
+    are the models trained with, according to the negative log likelihood figure?
+  answer: '500'
+  kind: number
+  where: figure
+  evidence:
+    page: 9
+    quote: The models are trained with mini-batch size of 8 and sequence length of 500
+- id: ba2016layer/draw-ln-nats
+  paper: ba2016layer
+  question: In the Layer Normalization paper's binarized MNIST DRAW experiment, what test variational log likelihood
+    (in nats) does the layer-normalized model obtain after 200 epochs?
+  answer: '82.09'
+  kind: number
+  where: body
+  evidence:
+    page: 9
+    quote: the layer normalization model obtains 82.09 nats
+- id: ba2016layer/mnist-small-batch
+  paper: ba2016layer
+  question: In the Layer Normalization paper's permutation-invariant MNIST experiment (784-1000-1000-10 model),
+    what is the small batch size compared against batch size 128?
+  answer: '4'
+  kind: number
+  where: figure
+  evidence:
+    page: 10
+    quote: (Right) The models are trained with batch-size of 4.
+- id: mikolov2013efficient/cbow-100d-783m
+  paper: mikolov2013efficient
+  question: In the word2vec paper's CBOW results on the 30k-vocabulary subset of the Semantic-Syntactic Word Relationship
+    test set, what accuracy does the 100-dimensional model reach with 783M training words?
+  answer: '32.2'
+  kind: number
+  where: table
+  evidence:
+    page: 7
+    quote: 100 19.4 23.1 27.8 28.7 33.4 32.2
+- id: mikolov2013efficient/skipgram-msr
+  paper: mikolov2013efficient
+  question: In the word2vec paper's comparison of architectures trained on the same data with 640-dimensional vectors,
+    what accuracy does Skip-gram get on the MSR Word Relatedness test set?
+  answer: '56'
+  kind: number
+  where: table
+  evidence:
+    page: 7
+    quote: Skip-gram 55 59 56
+- id: mikolov2013efficient/skipgram-1ep-600d
+  paper: mikolov2013efficient
+  question: In the word2vec paper's comparison of one-epoch and three-epoch training, what total accuracy does the
+    1-epoch Skip-gram model with 600-dimensional vectors trained on 783M words achieve?
+  answer: '55.5'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: 1 epoch Skip-gram 600 783M 56.7 54.5 55.5 2.5
+- id: mikolov2013efficient/distbelief-cbow-time
+  paper: mikolov2013efficient
+  question: In the word2vec paper's DistBelief results, what training time (days x CPU cores) is reported for the
+    1000-dimensional CBOW model trained on 6B words?
+  answer: 2 x 140
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: CBOW 1000 6B 57.3 68.9 63.7 2 x 140
+- id: mikolov2013efficient/city-state-list
+  paper: mikolov2013efficient
+  question: When building the city-in-state questions of the Semantic-Syntactic Word Relationship test set, how
+    many large American cities did the word2vec authors list?
+  answer: '68'
+  kind: number
+  where: body
+  evidence:
+    page: 6
+    quote: we made a list of 68 large American cities and the states they belong to
+- id: dao2022flashattention/bert-batch-size
+  paper: dao2022flashattention
+  question: What batch size does the FlashAttention paper use when training BERT-large with LAMB following the MLPerf
+    1.1 reference recipe?
+  answer: '448'
+  kind: number
+  where: appendix
+  evidence:
+    page: 26
+    quote: we use the LAMB optimizer with learning rate 3.75e-3, with batch size 448
+- id: dao2022flashattention/gpt2-val-fraction
+  paper: dao2022flashattention
+  question: In the FlashAttention GPT-2 experiments, what percentage of the OpenWebText dataset is randomly held
+    out as the validation set?
+  answer: '0.5'
+  kind: number
+  where: appendix
+  evidence:
+    page: 26
+    quote: We randomly select 0.5% of the dataset as the validation set
+- id: dao2022flashattention/fmha-bwd-512
+  paper: dao2022flashattention
+  question: In the FlashAttention paper's comparison against Apex FMHA (A100-SXM4-40GB, BERT-large size), what is
+    FlashAttention's backward-pass runtime in ms at sequence length 512?
+  answer: '2.00'
+  kind: number
+  where: table
+  evidence:
+    page: 28
+    quote: FlashAttention backward 0.20 0.53 2.00
+- id: dao2022flashattention/ecthr-8k
+  paper: dao2022flashattention
+  question: In the FlashAttention long-document classification results, what micro-F1 is reported on ECtHR at sequence
+    length 8192?
+  answer: '80.7'
+  kind: number
+  where: table
+  evidence:
+    page: 9
+    quote: ECtHR [6] 72.2 74.3 77.1 78.6 80.7 79.2
+- id: dao2022flashattention/bs-flash-pathfinder
+  paper: dao2022flashattention
+  question: On the Long-Range-Arena benchmark in the FlashAttention paper, what Pathfinder accuracy does block-sparse
+    FlashAttention reach?
+  answer: '73.3'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: Block-sparse FlashAttention 37.0 63.0 81.3 43.6 73.3 59.6
+- id: rombach2021high/ffhq-batch-size
+  paper: rombach2021high
+  question: What batch size is used to train the unconditional LDM on FFHQ 256 x 256 in the Latent Diffusion Models
+    paper's hyperparameter tables?
+  answer: '42'
+  kind: number
+  where: appendix
+  evidence:
+    page: 24
+    quote: Batch Size 48 42 96 48
+- id: rombach2021high/ldm1-imagenet-batch
+  paper: rombach2021high
+  question: In the Latent Diffusion Models paper, what batch size is used for the conditional LDM-1 trained on ImageNet
+    for the analysis of downsampling factors (Sec. 4.1)?
+  answer: '7'
+  kind: number
+  where: appendix
+  evidence:
+    page: 24
+    quote: Batch Size 7 9 40 64 112 112
+- id: rombach2021high/layout-openimages-iters
+  paper: rombach2021high
+  question: For how many iterations is the layout-to-image LDM on OpenImages trained, according to the Latent Diffusion
+    Models paper's hyperparameters?
+  answer: 4.4M
+  accept:
+  - 4.4 million
+  kind: number
+  where: appendix
+  evidence:
+    page: 25
+    quote: Iterations 390K 4.4M 170K 178K 860K 360K 360K
+- id: rombach2021high/t2i-embed-dim
+  paper: rombach2021high
+  question: What embedding dimension does the text-to-image LDM trained on LAION use for its conditioning, according
+    to the Latent Diffusion Models paper's hyperparameters?
+  answer: '1280'
+  kind: number
+  where: appendix
+  evidence:
+    also_pages:
+    - 26
+    page: 25
+    quote: Embedding Dimension 1280 512 512 512
+- id: rombach2021high/ldm1-inpaint-hours
+  paper: rombach2021high
+  question: In the Latent Diffusion Models paper's inpainting-efficiency comparison, how many train+val hours per
+    epoch does LDM-1 (no first stage) take?
+  answer: '20.66'
+  kind: number
+  where: table
+  evidence:
+    page: 8
+    quote: LDM-1 (no ﬁrst stage) 0.11 0.26 0.07 20.66 24.74
