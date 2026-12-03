@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 
 from . import LeafwrightError, __version__, api
-from .pages import render_page
+from .pages import parse_region, render_page
 from .project import find_project
 
 INSTRUCTIONS = """\
@@ -30,7 +30,8 @@ Rules:
   (arXiv id, DOI, OpenReview/proceedings URL, or exact title). Supplement pages are S1,
   S2, ...; cite them as \\cite[Supp.~p.~3]{key}.
 - Never state a fact about a paper from memory. Find it with ref_find, read the page with
-  ref_page (look at the image for figures and tables), then record it with claim_add,
+  ref_page (look at the image for figures and tables; pass region, e.g. "top-right", to
+  zoom in when small digits or labels are hard to read), then record it with claim_add,
   copying the quote exactly from that page, enough to contain every number you will
   state. Write the sentence with \\cite[p.~N]{key} and end its line with
   `% claim: <id>` (several: `% claim: a, b`). check rejects a claimed sentence whose
@@ -118,13 +119,28 @@ def create_server(root: str | Path | None = None):
         return api.ref_find(project(), text, key=key or None, limit=limit)
 
     @tool(read_only, structured=False)
-    def ref_page(key: str, page: int | str, image: bool = True) -> list:
+    def ref_page(key: str, page: int | str, image: bool = True, region: str = "") -> list:
         """One page of a source: its text (copy quotes from here) and, when available, an
         image of the page (read figures, tables and equations from the image).
         page is a PDF page counting from 1, or "S3" for page 3 of the supplementary
-        material, as ref_find reports them."""
+        material, as ref_find reports them.
+        region zooms in: only that part of the page, as an image at 2-4x the resolution,
+        for dense tables, small figure labels and subscripts. A name (top, bottom, middle,
+        left, right, top-left, top-right, bottom-left, bottom-right) or "x0,y0,x1,y1" as
+        fractions of the page, 0,0 the top left. With a region the page text is left out
+        (you have it from the first call)."""
         proj = project()
         data = api.ref_page(proj, key, page)
+        if region:
+            try:
+                parse_region(region)
+            except ValueError as e:
+                raise LeafwrightError(str(e)) from None
+            png = render_page(proj.root / data["pdf"], data["pdf_page"], region=region)
+            if not png:
+                raise LeafwrightError(f"can't render pages here: install PyMuPDF; or open {data['pdf']} at page {page}")
+            meta = {k: data[k] for k in ("key", "page", "pdf", "pdf_page")}
+            return [json.dumps({**meta, "region": region}), Image(data=png, format="png")]
         out: list = [json.dumps(data, ensure_ascii=False)]
         if image:
             png = render_page(proj.root / data["pdf"], data["pdf_page"])

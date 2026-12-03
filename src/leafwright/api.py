@@ -6,6 +6,8 @@ LeafwrightError with a message meant to be read and acted on. Nothing here print
 
 from __future__ import annotations
 
+import re
+
 from pathlib import Path
 
 from . import LeafwrightError
@@ -126,19 +128,25 @@ def ref_page(project: Project, key: str, page) -> dict:
             "pdf": project.rel(store.pdf_for(key, page)), "pdf_page": page_number(page), "text": pages[page]}
 
 
-def ref_page_image(project: Project, key: str, page: int) -> str:
-    """Render one page to .build/pages/<key>-p<page>.png; return its path."""
+def ref_page_image(project: Project, key: str, page: int, region: str | None = None) -> str:
+    """Render one page, or a region of it zoomed in, to .build/pages/; return its path."""
     from .build import build_dir
     from .fsutil import atomic_write
-    from .pages import render_page
+    from .pages import parse_region, render_page
 
     data = ref_page(project, key, page)
     page = data["page"]
-    png = render_page(project.root / data["pdf"], data["pdf_page"])
+    if region:
+        try:
+            parse_region(region)
+        except ValueError as e:
+            raise LeafwrightError(str(e)) from None
+    png = render_page(project.root / data["pdf"], data["pdf_page"], region=region)
     if png is None:
         raise LeafwrightError("can't render pages here: install PyMuPDF (pip install pymupdf) or poppler's "
                               f"pdftoppm, or open {data['pdf']} at page {page} yourself")
-    out = build_dir(project) / "pages" / f"{key}-p{page}.png"
+    suffix = "-" + re.sub(r"[^a-z0-9]+", "_", region.lower()).strip("_") if region else ""
+    out = build_dir(project) / "pages" / f"{key}-p{page}{suffix}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(out, png)
     return project.rel(out)

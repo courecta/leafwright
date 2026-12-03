@@ -96,8 +96,10 @@ def cmd_ref_find(args) -> int:
 def cmd_ref_page(args) -> int:
     project = _project(args)
     r = api.ref_page(project, args.key, args.page)
+    if args.region:
+        args.image = True
     if args.image:
-        r["image"] = api.ref_page_image(project, args.key, args.page)
+        r["image"] = api.ref_page_image(project, args.key, args.page, region=args.region)
     text = f"--- {r['key']} page {r['page']} ({r['pdf']} p.{r['pdf_page']}; {r['pages']}) ---\n{r['text']}"
     if args.image:  # last, so it survives `| tail`
         text += f"\n--- page image: {r['image']} ---"
@@ -253,6 +255,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("page", help="page number, or S3 for page 3 of the supplementary material")
     sp.add_argument("--image", action="store_true",
                     help="also save the page as a PNG (for figures and tables) and print its path")
+    sp.add_argument("--region", help="zoom into part of the page (saved as a PNG): top, bottom, middle, left, "
+                    "right, top-left, top-right, bottom-left, bottom-right, or x0,y0,x1,y1 as fractions "
+                    "of the page (0,0 = top left)")
     json_flag(sp)
     sp.set_defaults(func=cmd_ref_page)
 

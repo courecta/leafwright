@@ -29,7 +29,10 @@ tools when you have them; otherwise the same commands exist on the command line.
       the way the text layer flattens it.
    2. `ref_page` that page and read it. For figures, tables and equations look at the
       page image (MCP: returned with the page; CLI: `ref page <key> <n> --image` saves a
-      PNG and prints its path).
+      PNG and prints its path). If a table's digits or a figure's labels are too small
+      to read for sure, zoom in: `region` (CLI `--region`) renders part of the page at
+      2-4x the resolution: `top`, `bottom-right`, ... or `x0,y0,x1,y1` as fractions of
+      the page (0,0 the top left). Never guess a number you can't read.
    3. `claim_add` with a quote copied exactly from the page text. Quote enough to
       contain every number your sentence will state.
    4. Write the sentence citing that page, and end its line with the claim id:
@@ -74,7 +77,7 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 | Find papers | `ref_search` | `leafwright ref search "<query>" [--source arxiv]` |
 | Add a paper | `ref_add` | `leafwright ref add <arxiv id, DOI, URL or title>` |
 | Find words in sources | `ref_find` | `leafwright ref find "<words>" [--key K]` |
-| Read a page | `ref_page` | `leafwright ref page <key> <n> [--image]` |
+| Read a page | `ref_page` | `leafwright ref page <key> <n> [--image] [--region top-right]` |
 | Record a claim | `claim_add` | `leafwright claim add <id> --key K --page N --quote "..."` or `--run R --metric M` |
 | Run an experiment | `run` | `leafwright run --name <name> -- <command>` |
 | Current results | `results` | `leafwright results` |

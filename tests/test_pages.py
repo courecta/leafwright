@@ -1,3 +1,4 @@
+import pytest
 from leafwright.pages import (
     format_pages,
     locate,
@@ -81,3 +82,13 @@ def test_page_image(tmp_path):
     png = render_page(pdf, 1)
     assert png and png.startswith(b"\x89PNG")
     assert render_page(pdf, 2) is None
+
+
+def test_regions():
+    from leafwright.pages import REGIONS, parse_region
+
+    assert parse_region("top-left") == REGIONS["top-left"] and parse_region(" Bottom ") == REGIONS["bottom"]
+    assert parse_region("0.5, 0.2, 1, 0.6") == (0.5, 0.2, 1.0, 0.6)
+    for bad in ("sideways", "0.5,0.2,1", "0.6,0.2,0.5,0.6", "0,0,1.2,1"):
+        with pytest.raises(ValueError):
+            parse_region(bad)

@@ -57,18 +57,56 @@ def extract_pages(pdf: Path) -> list[str]:
     return [(page.extract_text() or "") for page in reader.pages]
 
 
-def render_page(pdf: Path, page: int, dpi: int = 110) -> bytes | None:
+# Named parts of a page, as (x0, y0, x1, y1) fractions with (0, 0) the top left. Halves
+# and quarters overlap by a tenth, so a table on the boundary appears whole in one of them.
+REGIONS = {
+    "top": (0, 0, 1, 0.55), "bottom": (0, 0.45, 1, 1), "middle": (0, 0.25, 1, 0.75),
+    "left": (0, 0, 0.55, 1), "right": (0.45, 0, 1, 1),
+    "top-left": (0, 0, 0.55, 0.55), "top-right": (0.45, 0, 1, 0.55),
+    "bottom-left": (0, 0.45, 0.55, 1), "bottom-right": (0.45, 0.45, 1, 1),
+}
+ZOOM_PIXELS = 1400  # long side of a zoomed image: about as many tokens as a whole page
+MAX_DPI = 400
+
+
+def parse_region(spec: str) -> tuple[float, float, float, float]:
+    """A region of a page: a name from REGIONS, or "x0,y0,x1,y1" as fractions of the
+    page with (0, 0) the top left ("0.5,0.2,1,0.6" is the right half, 20-60% down)."""
+    spec = (spec or "").strip().lower()
+    if spec in REGIONS:
+        return REGIONS[spec]
+    try:
+        box = tuple(float(v) for v in spec.replace(" ", "").split(","))
+    except ValueError:
+        box = ()
+    if len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1):
+        raise ValueError(f"region {spec!r}: use {', '.join(REGIONS)}, or x0,y0,x1,y1 as fractions "
+                         "of the page with 0,0 the top left (e.g. 0.5,0.2,1,0.6)")
+    return box  # type: ignore[return-value]
+
+
+def render_page(pdf: Path, page: int, dpi: int = 110, region: str | None = None) -> bytes | None:
     """PNG of one page (1-based), or None when no renderer is available.
 
-    Figures and tables only survive as pictures; text layers mangle both.
+    Figures and tables only survive as pictures; text layers mangle both. With a region,
+    only that part is rendered, at a resolution that makes its long side ZOOM_PIXELS
+    (up to MAX_DPI): dense tables and small labels become legible.
     """
+    box = parse_region(region) if region else None
     mu = _pymupdf()
     if mu is not None:
         try:
             with mu.open(pdf) as doc:
                 if not 1 <= page <= doc.page_count:
                     return None
-                return doc[page - 1].get_pixmap(dpi=dpi).tobytes("png")
+                pg = doc[page - 1]
+                if box is None:
+                    return pg.get_pixmap(dpi=dpi).tobytes("png")
+                r = pg.rect
+                clip = mu.Rect(r.x0 + box[0] * r.width, r.y0 + box[1] * r.height,
+                               r.x0 + box[2] * r.width, r.y0 + box[3] * r.height)
+                zdpi = min(MAX_DPI, int(ZOOM_PIXELS * 72 / max(clip.width, clip.height)))
+                return pg.get_pixmap(dpi=zdpi, clip=clip).tobytes("png")
         except Exception:  # a damaged PDF still has its text; just no picture
             return None
     import shutil
@@ -77,9 +115,21 @@ def render_page(pdf: Path, page: int, dpi: int = 110) -> bytes | None:
 
     if not shutil.which("pdftoppm"):
         return None
+    crop: list[str] = []
+    if box is not None:  # pdftoppm crops in pixels: find the page size, then the box
+        info = subprocess.run(["pdfinfo", "-f", str(page), "-l", str(page), str(pdf)], capture_output=True,
+                              text=True, timeout=60) if shutil.which("pdfinfo") else None
+        import re
+
+        m = re.search(r"Page\s+\d+\s+size:\s+([\d.]+) x ([\d.]+)", info.stdout if info else "")
+        w, h = (float(m.group(1)), float(m.group(2))) if m else (612.0, 792.0)
+        dpi = min(MAX_DPI, int(ZOOM_PIXELS * 72 / max((box[2] - box[0]) * w, (box[3] - box[1]) * h)))
+        k = dpi / 72
+        crop = ["-x", str(int(box[0] * w * k)), "-y", str(int(box[1] * h * k)),
+                "-W", str(int((box[2] - box[0]) * w * k)), "-H", str(int((box[3] - box[1]) * h * k))]
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "page"
-        proc = subprocess.run(["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page),
+        proc = subprocess.run(["pdftoppm", "-png", "-r", str(dpi), *crop, "-f", str(page), "-l", str(page),
                                "-singlefile", str(pdf), str(out)], capture_output=True, timeout=60)
         png = out.with_suffix(".png")
         return png.read_bytes() if proc.returncode == 0 and png.exists() else None

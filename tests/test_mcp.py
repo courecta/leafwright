@@ -131,3 +131,33 @@ def test_stdio_server_keeps_stdout_clean(project):
 
 def test_skill_md_matches_agents_md():
     assert (REPO / "skills" / "leafwright" / "SKILL.md").read_text() == SKILL_FRONTMATTER + AGENTS_MD
+
+
+def test_ref_page_zooms_into_a_region(project, store):
+    """A region comes back as a sharper image of part of the page, without the page text."""
+    pymupdf = pytest.importorskip("pymupdf")
+    import struct
+
+    doc = pymupdf.open()
+    for i in range(8):
+        doc.new_page().insert_text((72, 72), f"page {i + 1}")
+    store.pdf_path("vaswani2017attention").write_bytes(doc.tobytes())
+
+    def size(block):
+        import base64
+        raw = base64.b64decode(block.data)
+        return struct.unpack(">II", raw[16:24])
+
+    full, zoomed, bad = call(project.root,
+                             ("ref_page", {"key": "vaswani2017attention", "page": 7}),
+                             ("ref_page", {"key": "vaswani2017attention", "page": 7, "region": "top-right"}),
+                             ("ref_page", {"key": "vaswani2017attention", "page": 7, "region": "sideways"}))
+    (fw, fh), (zw, zh) = size(full[2][1]), size(zoomed[2][1])
+    assert "text" in full[1] and zoomed[1] == {"key": "vaswani2017attention", "page": 7,
+                                                "pdf": "refs/vaswani2017attention.pdf", "pdf_page": 7,
+                                                "region": "top-right"}
+    # The top-right quarter (55% of each side) is rendered with its long side ~1400 px,
+    # about twice the full page's resolution.
+    assert max(zw, zh) == pytest.approx(1400, abs=10)
+    assert zw / (0.55 * fw) > 1.9
+    assert bad[0] and "x0,y0,x1,y1" in bad[1]
