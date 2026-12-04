@@ -24,7 +24,7 @@ main = "main.tex"
 page_limit = 0
 
 [overleaf]
-# Overleaf project id, for `leafwright sync` (wireleaf). Leave empty to work locally.
+# Overleaf project id, for `leafwright sync`. Leave empty to work locally.
 project_id = "{overleaf}"
 
 [results]
@@ -153,7 +153,7 @@ def init_project(root: Path, overleaf: str = "") -> tuple[Project, list[str]]:
     write("notes/claims.yaml", CLAIMS_TEMPLATE)
     for d in ("code", "results"):
         write(f"{d}/.gitkeep", "")
-    write(".gitignore", ".build/\n__pycache__/\npaper/.olsync/\n")
+    write(".gitignore", ".build/\n__pycache__/\npaper/.leafwright-sync/\n")
 
     from .agentdocs import AGENTS_MD, CLAUDE_MD, mcp_json
 

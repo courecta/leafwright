@@ -1,9 +1,9 @@
-"""`leafwright sync`: keeping paper/ in sync with Overleaf through wireleaf (olsyncd).
+"""`leafwright sync`: keeping paper/ in sync with Overleaf.
 
-leafwright only drives the daemon; wireleaf does the syncing. Its state lives in
-paper/.olsync/ (config.json, daemon.pid, daemon.log, status.json), which this module
-reads directly, so `status` works without Node. Starting, stopping and fetching review
-comments run the `olsyncd` command.
+The syncing is done by the sync daemon in this repository's sync/ folder, a Node
+program (`leafwright-sync`). Its state lives in paper/.leafwright-sync/ (config.json,
+daemon.pid, daemon.log, status.json), which this module reads directly, so `status`
+works without Node. Setup, start, stop and review comments run the daemon's command.
 """
 
 from __future__ import annotations
@@ -18,18 +18,19 @@ from pathlib import Path
 from . import LeafwrightError
 from .project import Project
 
-STATE_DIR = ".olsync"
-CONFLICT_SUFFIX = ".remote"  # wireleaf's sidecar when local and Overleaf edits overlap
+STATE_DIR = ".leafwright-sync"
+LEGACY_STATE_DIR = ".olsync"  # the folder's name before the daemon joined leafwright
+CONFLICT_SUFFIX = ".remote"  # the daemon's sidecar when local and Overleaf edits overlap
 UNSYNCED_SUFFIX = ".unsynced"  # local edits kept when Overleaf deleted their file
-REPO_CLI = Path(__file__).resolve().parents[2] / "wireleaf" / "dist" / "cli" / "index.js"
+REPO_CLI = Path(__file__).resolve().parents[2] / "sync" / "dist" / "cli" / "index.js"
 
 
-def olsyncd() -> list[str] | None:
-    """The command that runs wireleaf: $LEAFWRIGHT_OLSYNCD, `olsyncd` on PATH, or the
-    built copy in this repository's wireleaf/ run with node."""
-    if env := os.environ.get("LEAFWRIGHT_OLSYNCD"):
+def daemon_command() -> list[str] | None:
+    """The command that runs the sync daemon: $LEAFWRIGHT_SYNC_CMD, `leafwright-sync`
+    on PATH, or the built copy in this repository's sync/ folder run with node."""
+    if env := os.environ.get("LEAFWRIGHT_SYNC_CMD"):
         return env.split()
-    if found := shutil.which("olsyncd"):
+    if found := shutil.which("leafwright-sync"):
         return [found]
     node = shutil.which("node")
     if node and REPO_CLI.exists():
@@ -38,12 +39,23 @@ def olsyncd() -> list[str] | None:
 
 
 def _require() -> list[str]:
-    cmd = olsyncd()
+    cmd = daemon_command()
     if cmd is None:
         raise LeafwrightError(
-            "wireleaf (olsyncd) isn't installed. It needs Node 20+: in the leafwright repo, "
-            "`cd wireleaf && npm ci && npm run build && npm link`; or set LEAFWRIGHT_OLSYNCD")
+            "the sync daemon isn't installed. It needs Node 20+: in the leafwright repo, "
+            "`cd sync && npm ci && npm run build && npm link`; or set LEAFWRIGHT_SYNC_CMD")
     return cmd
+
+
+def state_dir(project: Project) -> Path:
+    """paper/.leafwright-sync, moving an old paper/.olsync there first (as the daemon does)."""
+    new, old = project.paper_dir / STATE_DIR, project.paper_dir / LEGACY_STATE_DIR
+    if old.is_dir() and not new.exists():
+        try:
+            old.rename(new)
+        except OSError:
+            return old
+    return new
 
 
 def overleaf_id(project: Project) -> str:
@@ -61,14 +73,14 @@ def _alive(pid: int) -> bool:
 
 
 def conflicts(project: Project) -> list[Path]:
-    """What wireleaf couldn't reconcile on its own: <file>.remote (Overleaf's version,
+    """What the sync daemon couldn't reconcile on its own: <file>.remote (Overleaf's version,
     when its edits overlapped local ones) and <file>.unsynced (local edits to a file
     someone deleted on Overleaf)."""
     paper = project.paper_dir
     if not paper.exists():
         return []
     return sorted(p for suffix in (CONFLICT_SUFFIX, UNSYNCED_SUFFIX) for p in paper.rglob(f"*{suffix}")
-                  if STATE_DIR not in p.relative_to(paper).parts and p.is_file())
+                  if not {STATE_DIR, LEGACY_STATE_DIR} & set(p.relative_to(paper).parts) and p.is_file())
 
 
 def _tail(path: Path, n: int) -> list[str]:
@@ -91,11 +103,11 @@ def _strip_stamp(line: str) -> str:
 
 def status(project: Project, log_lines: int = 10) -> dict:
     """Is paper/ linked to Overleaf, is the daemon running, how is each file doing."""
-    state = project.paper_dir / STATE_DIR
+    state = state_dir(project)
     out: dict = {"configured": (state / "config.json").exists(), "overleaf_project": overleaf_id(project),
                  "running": False, "pid": None, "files": [], "snapshot_age_s": None,
                  "conflicts": [project.rel(p) for p in conflicts(project)],
-                 "olsyncd": olsyncd() is not None, "log": []}
+                 "installed": daemon_command() is not None, "log": []}
     if out["configured"]:
         try:
             cfg = json.loads((state / "config.json").read_text())
@@ -130,18 +142,18 @@ def _run(args: list[str], project: Project, interactive: bool = False, timeout: 
         p = subprocess.run(cmd, cwd=project.root, capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        raise LeafwrightError(f"olsyncd {args[0]} timed out after {timeout}s") from None
+        raise LeafwrightError(f"leafwright-sync {args[0]} timed out after {timeout}s") from None
     if p.returncode:
         msg = (p.stderr or p.stdout).strip().splitlines()
         why = _strip_stamp(msg[-1]) if msg else f"exit {p.returncode}"
         if "check the log" in why.lower():  # the daemon died at startup: its log says why
-            fatal = [line for line in _tail(project.paper_dir / STATE_DIR / "daemon.log", 20)
+            fatal = [line for line in _tail(state_dir(project) / "daemon.log", 20)
                      if " ERROR " in line or "Fatal" in line]
             if fatal:
                 why = _strip_stamp(fatal[-1])
-        if "olsyncd init" in why:  # in a leafwright project, setup is the way in
-            why = why.replace("Run 'olsyncd init' first.", "Run `leafwright sync setup` first.")
-        raise LeafwrightError(f"olsyncd {args[0]} failed: {why}")
+        if "leafwright-sync init" in why:  # in a leafwright project, setup is the way in
+            why = why.replace("Run 'leafwright-sync init' first.", "Run `leafwright sync setup` first.")
+        raise LeafwrightError(f"leafwright-sync {args[0]} failed: {why}")
     return p.stdout
 
 
@@ -157,7 +169,7 @@ def setup(project: Project, overleaf_project: str = "") -> dict:
 
 
 def _configured(project: Project) -> None:
-    if not (project.paper_dir / STATE_DIR / "config.json").exists():
+    if not (state_dir(project) / "config.json").exists():
         raise LeafwrightError("paper/ isn't linked to Overleaf yet: run `leafwright sync setup`")
 
 
@@ -191,7 +203,7 @@ def comments(project: Project, include_resolved: bool = False) -> list[dict]:
     try:
         data = json.loads(_run(args, project, timeout=180))
     except json.JSONDecodeError as e:
-        raise LeafwrightError(f"olsyncd comments returned something other than JSON: {e}") from None
+        raise LeafwrightError(f"leafwright-sync comments returned something other than JSON: {e}") from None
     out = []
     for c in data.get("comments", []):
         local = project.paper_dir / c.get("path", "")

@@ -406,7 +406,7 @@ def check_pages(project: Project) -> list[Finding]:
 
 
 def check_sync(project: Project) -> list[Finding]:
-    """What wireleaf couldn't reconcile with Overleaf on its own. Until it is
+    """What the sync daemon couldn't reconcile with Overleaf on its own. Until it is
     resolved, someone's edit exists only in a sidecar file."""
     from .sync import CONFLICT_SUFFIX, conflicts
 

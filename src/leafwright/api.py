@@ -256,7 +256,7 @@ def build(project: Project) -> dict:
             "warnings": r.warnings, **({} if r.ok else {"log_tail": r.log_tail})}
 
 
-# -- sync (wireleaf) -------------------------------------------------------------------
+# -- sync (Overleaf) -------------------------------------------------------------------
 
 
 def sync_status(project: Project) -> dict:

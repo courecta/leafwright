@@ -20,11 +20,13 @@ not yet been tested against a live Overleaf project from leafwright.
 | `src/leafwright/sources/` | Finding papers beyond arXiv: DOI, OpenReview and proceedings resolvers (from paperfetch), OpenAlex search and venues, supplementary material | Python | MIT |
 | `bench/` | The detail-recall benchmark: questions on 40 papers (famous ones, and recent ones no model has memorised), each checked against its page, and the harness that scores agents with and without leafwright. See [bench/README.md](bench/README.md) | Python, YAML | MIT |
 | `skills/leafwright/` | Agent skill (SKILL.md) with the working rules; `init` writes the same text into each project as AGENTS.md | Markdown | MIT |
-| `wireleaf/` | `olsyncd`, the Overleaf live-sync daemon that keeps `paper/` in sync with an Overleaf project. See [wireleaf/README.md](wireleaf/README.md) | TypeScript | AGPL-3.0 |
+| `sync/` | `leafwright-sync`, the Overleaf live-sync daemon behind `leafwright sync`: it keeps `paper/` in sync with an Overleaf project. See [sync/README.md](sync/README.md) | TypeScript | AGPL-3.0 |
 
 leafwright replaces two earlier tools: `fetch.py` (its arXiv fetching is now `leafwright ref`)
 and [paperfetch](https://github.com/courecta/paperfetch) (its source resolvers live on in
-`sources/`). wireleaf's history is merged in, so `git log` covers it.
+`sources/`). The sync daemon in `sync/` began as a separate project whose history is merged
+in, so `git log` covers it. Setups made with its earlier version are migrated automatically
+(`.olsync/` becomes `.leafwright-sync/`; an old `.olsyncignore` is still read).
 
 ## Install
 
@@ -148,10 +150,10 @@ are PDF pages counted from 1, not the numbers printed on the page.
 
 `paper/` can stay in live sync with an Overleaf project, so co-authors read and comment
 in the browser while the agent edits files. leafwright drives
-[wireleaf](wireleaf/README.md) (`olsyncd`), which needs Node 20+:
+its sync daemon ([sync/](sync/README.md), `leafwright-sync`), which needs Node 20+:
 
 ```bash
-cd wireleaf && npm ci && npm run build && npm link   # once: puts `olsyncd` on PATH
+cd sync && npm ci && npm run build && npm link       # once: puts `leafwright-sync` on PATH
 leafwright sync setup --overleaf <project id>       # once per project: browser sign-in, links paper/
 leafwright sync start                                # background daemon; `sync stop` ends it
 leafwright sync status                               # daemon, per-file state, conflicts, log
@@ -162,7 +164,7 @@ The project id is the last part of the project's Overleaf URL. Generated files
 (`refs.bib`, `results.tex`) are written into `paper/` and reach Overleaf like any edit.
 Over MCP, agents get `sync_status` and `review_comments` (read-only): they address each
 comment in the files and leave resolving threads to people. When an Overleaf edit and a
-local one overlap, wireleaf keeps the local file and saves Overleaf's as `<file>.remote`;
+local one overlap, the daemon keeps the local file and saves Overleaf's as `<file>.remote`;
 `check` fails until it is merged and deleted. Overleaf is optional: without it, `paper/`
 is a normal LaTeX folder.
 
@@ -185,7 +187,7 @@ is a normal LaTeX folder.
 | number-from-macro | error | a decimal or percentage is typed into a table that uses `\result`, a result claim's line doesn't use its macro, or a run's value is copied into the text |
 | results-fresh | error | a cited run was made with different code than `code/` holds now (pin it to keep it on purpose) |
 | page-budget | error / warning | main text exceeds `paper.page_limit` (error); not built, or the build is stale (warning) |
-| sync-conflict | error | wireleaf saved Overleaf's version of an overlapping edit as `<file>.remote`, or kept local edits to a file deleted on Overleaf as `<file>.unsynced` |
+| sync-conflict | error | the sync daemon saved Overleaf's version of an overlapping edit as `<file>.remote`, or kept local edits to a file deleted on Overleaf as `<file>.unsynced` |
 
 A sentence is the text a `% claim:` marker vouches for: its line plus the lines of the same
 sentence above it, back to a blank line, a heading or another marker. Numbers in table and
@@ -232,7 +234,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest                 # offline tests
 .venv/bin/pytest -m network      # (none yet) tests that hit the network
 
-cd wireleaf && npm ci && npm run typecheck && npm test    # the sync daemon (Node 20+)
+cd sync && npm ci && npm run typecheck && npm test        # the sync daemon (Node 20+)
 ```
 
 Optional settings for the source resolvers (polite API use): `LEAFWRIGHT_MAILTO`,

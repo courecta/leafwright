@@ -184,8 +184,8 @@ def _sync_text(r: dict) -> str:
         state = f"running (pid {r['pid']})" if r["running"] else "stopped (leafwright sync start)"
         head = f"Overleaf project {r['overleaf_project'] or '?'}: daemon {state}"
     lines = [head]
-    if not r["olsyncd"]:
-        lines.append("wireleaf (olsyncd) is not installed; see wireleaf/README.md")
+    if not r["installed"]:
+        lines.append("the sync daemon is not installed: cd sync && npm ci && npm run build && npm link")
     for f in r["files"]:
         lines.append(f"  {f['file']}  [{f['state']}]  v{f['version']}")
     if r["snapshot_age_s"] is not None:
@@ -325,7 +325,7 @@ def build_parser() -> argparse.ArgumentParser:
     json_flag(sp)
     sp.set_defaults(func=cmd_results)
 
-    sync = sub.add_parser("sync", help="keep paper/ in sync with Overleaf (wireleaf)").add_subparsers(
+    sync = sub.add_parser("sync", help="keep paper/ in sync with Overleaf").add_subparsers(
         dest="sync_command", required=True)
     sp = sync.add_parser("setup", parents=[common], help="link paper/ to an Overleaf project (browser sign-in once)")
     sp.add_argument("--overleaf", help="Overleaf project id (default: [overleaf] project_id in leafwright.toml)")
