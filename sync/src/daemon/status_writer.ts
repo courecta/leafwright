@@ -1,0 +1,81 @@
+// The daemon's status snapshot (.leafwright-sync/status.json) and log rotation.
+
+import { resolve } from "node:path";
+import { writeFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { CONFIG_DIR } from "../config.js";
+import { logger } from "../logger.js";
+import { getShadow } from "../sync_engine/shadow.js";
+import type { SyncContext } from "./context.js";
+
+const STATUS_HEARTBEAT_MS = 60_000;
+const LOG_MAX_BYTES = 5 * 1024 * 1024;
+const LOG_KEEP_BYTES = 100 * 1024;
+
+export interface DocStatus {
+  name: string;
+  localPath: string;
+  state: string;
+  version: number;
+}
+
+export class StatusWriter {
+  private lastStatus = "";
+  private lastStatusAt = 0;
+
+  constructor(private readonly ctx: SyncContext) {}
+
+  docStatuses(): DocStatus[] {
+    const out: DocStatus[] = [];
+    for (const engine of this.ctx.engines.values()) {
+      const shadow = getShadow(engine.docId);
+      out.push({
+        name: engine.name,
+        localPath: engine.localPath,
+        state: shadow?.state ?? "unknown",
+        version: shadow?.version ?? -1,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Write status.json when the per-file states changed, and at least once a minute
+   * so readers can tell the daemon is alive (its age is shown).
+   */
+  write(): void {
+    const docs = this.docStatuses();
+    const key = JSON.stringify(docs);
+    const now = Date.now();
+    if (key === this.lastStatus && now - this.lastStatusAt < STATUS_HEARTBEAT_MS) return;
+    const status = { pid: process.pid, project: this.ctx.config.project_id, docs, updatedAt: now };
+    try {
+      writeFileSync(resolve(this.ctx.config.watch_dir, CONFIG_DIR, "status.json"), JSON.stringify(status, null, 2));
+      this.lastStatus = key;
+      this.lastStatusAt = now;
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  /** Cap daemon.log at ~5MB, keeping the last ~100KB so recent context survives. */
+  rotateLog(): void {
+    try {
+      const logPath = resolve(this.ctx.config.watch_dir, CONFIG_DIR, "daemon.log");
+      const { size } = statSync(logPath);
+      if (size > LOG_MAX_BYTES) {
+        const buf = Buffer.alloc(LOG_KEEP_BYTES);
+        const fd = openSync(logPath, "r");
+        const bytesRead = readSync(fd, buf, 0, buf.length, size - buf.length);
+        closeSync(fd);
+        // Trim to the next newline so we don't leave a truncated first line.
+        let start = 0;
+        while (start < bytesRead && buf[start] !== 0x0a) start++;
+        if (start < bytesRead) start++;
+        writeFileSync(logPath, buf.subarray(start, bytesRead));
+        logger.info("rotated daemon.log (exceeded 5MB)");
+      }
+    } catch {
+      /* best-effort */
+    }
+  }
+}
