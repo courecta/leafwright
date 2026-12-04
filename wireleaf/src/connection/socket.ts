@@ -285,10 +285,12 @@ export class OverleafSocket {
         } catch (err) {
           if (this.closing) return;
           logger.warn(`reconnect attempt ${attempt} failed: ${(err as Error).message}`);
-          if (attempt >= 10) {
-            logger.error("exhausted reconnect attempts; giving up");
-            this.failPending(new Error("reconnect exhausted"));
-            return;
+          // Never give up: a laptop asleep or a long outage must not leave the daemon
+          // permanently disconnected while it reports itself running. The delay is
+          // capped (RECONNECT_MAX_MS), so this costs one attempt every ~30s.
+          if (attempt === 10) {
+            logger.error("still disconnected after 10 attempts; retrying every 30s");
+            this.failPending(new Error("still reconnecting"));
           }
         }
       }
@@ -507,9 +509,14 @@ export class OverleafSocket {
    * silently dead (half-open) yet still reports connected.
    */
   forceReconnect(): void {
-    if (this.ws) {
-      try { this.ws.close(); } catch { /* ignore */ }
+    if (this.closing) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try { this.ws.close(); } catch { /* ignore */ } // the close handler reconnects
+      return;
     }
+    // Already closed (or never opened): closing again fires no event, so start
+    // the reconnect directly.
+    this.handleDrop();
   }
 
   disconnect(): void {

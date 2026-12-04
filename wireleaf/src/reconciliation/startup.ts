@@ -75,6 +75,32 @@ export function attemptThreeWayMerge(base: string, localContent: string, serverC
 }
 
 /**
+ * Reconcile the disk with a freshly fetched server text when a local edit may not
+ * have reached the server (a send failed, or its confirmation timed out).
+ *
+ * `base` is the last server-confirmed text, `disk` the file (with the user's edit),
+ * `server` what the server holds now. Either the edit never arrived (server = base
+ * + others' edits: merge, then push the local part) or it did (server = disk +
+ * others' edits: take the server, push nothing). Returns the new disk text and
+ * whether a local delta must be pushed, or null for a genuine conflict.
+ */
+export function mergeUnconfirmed(base: string, disk: string, server: string): { text: string; push: boolean } | null {
+  if (disk === server) return { text: disk, push: false };
+  if (disk === base) return { text: server, push: false }; // nothing local: pull
+  // Did the edit arrive (and someone else edit too)? Then the server differs from
+  // the disk only outside the region the user changed. Checked BEFORE merging: the
+  // merge would see the user's edit on both sides and apply it twice. If the edit
+  // had not arrived, the server lacks it, so the difference covers that region.
+  const [eStart, eEndBase] = changedRange(base, disk);
+  const eEnd = eEndBase + (disk.length - base.length); // the user's change, in disk coordinates
+  const [cStart, cEnd] = changedRange(disk, server);
+  if (cEnd < eStart || cStart > eEnd) return { text: server, push: false };
+  const merged = attemptThreeWayMerge(base, disk, server);
+  if (merged !== null) return { text: merged, push: merged !== server };
+  return null;
+}
+
+/**
  * Attempt a 3-way merge of local vs server against a common ancestor from git HEAD.
  * Returns the merged content, or null if no ancestor is available or the merge
  * is not clean.

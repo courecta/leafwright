@@ -82,6 +82,10 @@ def test_unmerged_overleaf_edits_fail_check(project):
     assert len(f) == 1 and f[0].level == "error" and f[0].file == "paper/main.tex.remote"
     assert "delete main.tex.remote" in f[0].fix
     assert api.sync_status(project)["conflicts"] == ["paper/main.tex.remote"]
+    (project.paper_dir / "intro.tex.unsynced").write_text("local edits to a file deleted on Overleaf")
+    f = {x.file: x for x in run_checks(project) if x.rule == "sync-conflict"}
+    assert "deleted on Overleaf" in f["paper/intro.tex.unsynced"].message
+    assert "rename intro.tex.unsynced back to intro.tex" in f["paper/intro.tex.unsynced"].fix
 
 
 def test_setup_start_stop_drive_olsyncd(project, fake_olsyncd):

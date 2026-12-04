@@ -8,12 +8,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { logger } from "../logger.js";
 import { Mutex } from "./mutex.js";
 import { getShadow, setShadow } from "./shadow.js";
-import { onLocalEdit, onAck, onRemoteOp } from "./state_machine.js";
+import { onLocalEdit, onAck, onRemoteOp, confirmedOf } from "./state_machine.js";
 import { applyOtUpdate, joinDoc } from "../connection/socket.js";
 import { markSelfWrite } from "../watcher/self_write.js";
 import { createHash } from "node:crypto";
 import { textToOps } from "../diff/diff_to_op.js";
-import { attemptThreeWayMerge } from "../reconciliation/startup.js";
+import { mergeUnconfirmed } from "../reconciliation/startup.js";
 import type { OtUpdate } from "../connection/socket.js";
 import type { ShareJsOp } from "../diff/diff_to_op.js";
 
@@ -183,16 +183,11 @@ export class DocSyncEngine {
       const result = await joinDoc(this.docId);
       const shadow = getShadow(this.docId);
       if (shadow && result.version > shadow.version) {
-        setShadow({
-          docId: this.docId,
-          path: this.name,
-          text: result.docLines.join("\n"),
-          version: result.version,
-          inFlightOp: null,
-          bufferedOp: null,
-          state: "synchronized",
-        });
-        logger.warn(`  ${this.name} was behind (v${shadow.version} -> v${result.version}); resynced`);
+        // Missed remote ops. Resetting only the shadow would leave the disk stale,
+        // and the next save would push the collaborators' text as a deletion:
+        // reconcile the disk too.
+        logger.warn(`  ${this.name} was behind (v${shadow.version} -> v${result.version}); resyncing`);
+        await this.resync();
       }
     });
   }
@@ -236,24 +231,20 @@ export class DocSyncEngine {
       }
 
       // What the disk should become, and whether a local delta needs pushing up.
+      // The merge base is what the server last CONFIRMED, not the shadow text: the
+      // shadow already holds an unconfirmed local edit, and treating it as agreed
+      // would make the disk look unchanged and overwrite the edit with the server.
       let nextDisk = serverText;
       let localDelta: ShareJsOp[] | null = null;
       let conflict = false;
 
-      if (diskText !== serverText) {
-        if (!prevShadow || diskText === prevShadow.text) {
-          // Disk matches our last-known shadow (pure pull of missed server ops)
-          // or there is no base to merge against — authoritative pull is safe.
-          nextDisk = serverText;
+      if (diskText !== serverText && prevShadow) {
+        const r = mergeUnconfirmed(confirmedOf(prevShadow), diskText, serverText);
+        if (r === null) {
+          conflict = true;
         } else {
-          // Pending local edits on top of a stale shadow: 3-way merge.
-          const merged = attemptThreeWayMerge(prevShadow.text, diskText, serverText);
-          if (merged !== null) {
-            nextDisk = merged;
-            localDelta = textToOps(serverText, merged);
-          } else {
-            conflict = true;
-          }
+          nextDisk = r.text;
+          if (r.push) localDelta = textToOps(serverText, r.text);
         }
       }
 

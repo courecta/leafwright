@@ -406,17 +406,24 @@ def check_pages(project: Project) -> list[Finding]:
 
 
 def check_sync(project: Project) -> list[Finding]:
-    """Overleaf and local edits that wireleaf couldn't merge: it kept the local file and
-    saved Overleaf's version as <file>.remote. Until merged, a co-author's edit is lost."""
+    """What wireleaf couldn't reconcile with Overleaf on its own. Until it is
+    resolved, someone's edit exists only in a sidecar file."""
     from .sync import CONFLICT_SUFFIX, conflicts
 
     out = []
     for side in conflicts(project):
-        local = side.with_name(side.name[: -len(CONFLICT_SUFFIX)])
-        out.append(Finding("sync-conflict", ERROR,
-                           f"Overleaf and local edits to {_rel(project, local)} overlapped; "
-                           f"Overleaf's version is in {_rel(project, side)}", _rel(project, side),
-                           fix=f"merge what's needed from {side.name} into {local.name}, then delete {side.name}"))
+        suffix = CONFLICT_SUFFIX if side.name.endswith(CONFLICT_SUFFIX) else side.suffix
+        local = side.with_name(side.name[: -len(suffix)])
+        if suffix == CONFLICT_SUFFIX:
+            msg = (f"Overleaf and local edits to {_rel(project, local)} overlapped; "
+                   f"Overleaf's version is in {_rel(project, side)}")
+            fix = f"merge what's needed from {side.name} into {local.name}, then delete {side.name}"
+        else:
+            msg = (f"{_rel(project, local)} was deleted on Overleaf while it had local edits that never "
+                   f"synced; they are in {_rel(project, side)}")
+            fix = (f"if the file should exist, rename {side.name} back to {local.name}; otherwise "
+                   f"move what's needed elsewhere and delete {side.name}")
+        out.append(Finding("sync-conflict", ERROR, msg, _rel(project, side), fix=fix))
     return out
 
 

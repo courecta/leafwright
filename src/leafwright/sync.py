@@ -20,6 +20,7 @@ from .project import Project
 
 STATE_DIR = ".olsync"
 CONFLICT_SUFFIX = ".remote"  # wireleaf's sidecar when local and Overleaf edits overlap
+UNSYNCED_SUFFIX = ".unsynced"  # local edits kept when Overleaf deleted their file
 REPO_CLI = Path(__file__).resolve().parents[2] / "wireleaf" / "dist" / "cli" / "index.js"
 
 
@@ -60,12 +61,13 @@ def _alive(pid: int) -> bool:
 
 
 def conflicts(project: Project) -> list[Path]:
-    """Files wireleaf couldn't merge: it keeps the local file and saves Overleaf's
-    version beside it as <file>.remote."""
+    """What wireleaf couldn't reconcile on its own: <file>.remote (Overleaf's version,
+    when its edits overlapped local ones) and <file>.unsynced (local edits to a file
+    someone deleted on Overleaf)."""
     paper = project.paper_dir
     if not paper.exists():
         return []
-    return sorted(p for p in paper.rglob(f"*{CONFLICT_SUFFIX}")
+    return sorted(p for suffix in (CONFLICT_SUFFIX, UNSYNCED_SUFFIX) for p in paper.rglob(f"*{suffix}")
                   if STATE_DIR not in p.relative_to(paper).parts and p.is_file())
 
 

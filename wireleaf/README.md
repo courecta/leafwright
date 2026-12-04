@@ -192,7 +192,11 @@ On start and after reconnect, the daemon compares each local file against the se
 - **Divergent + git repo** → deterministic 3-way merge (git HEAD as the common ancestor); if edits are disjoint both survive, if overlapping a `.remote` sidecar is written and a conflict is surfaced
 - **Divergent + no git** → server content saved to `<file>.remote`, local preserved
 
-Never silently overwrites local-only changes (G6).
+Never silently overwrites local-only changes (G6). The same holds while running:
+
+- **A send that fails or times out** is reconciled against the last text the server confirmed, so the edit is merged and sent again if it never arrived, and not duplicated if it did.
+- **A file deleted on Overleaf** that still had unsynced local edits is kept as `<file>.unsynced` (ignored by sync); untracked files in a deleted folder are left alone.
+- **A remote rename or move of a folder** carries every file under it to its new path.
 
 ## Development tooling
 

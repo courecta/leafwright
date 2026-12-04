@@ -185,7 +185,7 @@ is a normal LaTeX folder.
 | number-from-macro | error | a decimal or percentage is typed into a table that uses `\result`, a result claim's line doesn't use its macro, or a run's value is copied into the text |
 | results-fresh | error | a cited run was made with different code than `code/` holds now (pin it to keep it on purpose) |
 | page-budget | error / warning | main text exceeds `paper.page_limit` (error); not built, or the build is stale (warning) |
-| sync-conflict | error | wireleaf couldn't merge an Overleaf edit with a local one and saved Overleaf's version as `<file>.remote` |
+| sync-conflict | error | wireleaf saved Overleaf's version of an overlapping edit as `<file>.remote`, or kept local edits to a file deleted on Overleaf as `<file>.unsynced` |
 
 A sentence is the text a `% claim:` marker vouches for: its line plus the lines of the same
 sentence above it, back to a blank line, a heading or another marker. Numbers in table and

@@ -12,6 +12,11 @@ import { getShadow, setShadow } from "./shadow.js";
 import type { ShadowDoc } from "./types.js";
 import { transformOps, composeOps, applyOp } from "../ot/transform.js";
 
+/** The server-confirmed text of a shadow (see ShadowDoc.confirmedText). */
+export function confirmedOf(shadow: ShadowDoc): string {
+  return shadow.confirmedText ?? shadow.text;
+}
+
 export interface StateTransition {
   newState: ShadowDoc["state"];
   opToSend: ShareJsOp[] | null;
@@ -31,6 +36,7 @@ export function onLocalEdit(docId: string, newText: string): StateTransition {
 
   switch (shadow.state) {
     case "synchronized": {
+      shadow.confirmedText = shadow.text; // what the server has, until it confirms this op
       shadow.inFlightOp = diff;
       shadow.text = newText;
       shadow.state = "awaitingAck";
@@ -61,10 +67,19 @@ export function onAck(docId: string, newVersion: number): StateTransition {
   }
 
   shadow.version = newVersion;
+  // The server now has the in-flight op on top of what it had confirmed.
+  if (shadow.inFlightOp && shadow.confirmedText !== undefined) {
+    try {
+      shadow.confirmedText = applyOp(shadow.confirmedText, shadow.inFlightOp);
+    } catch {
+      shadow.confirmedText = undefined;
+    }
+  }
   shadow.inFlightOp = null;
 
   switch (shadow.state) {
     case "awaitingAck": {
+      shadow.confirmedText = undefined; // nothing unconfirmed left: same as text
       shadow.state = "synchronized";
       setShadow(shadow);
       return { newState: "synchronized", opToSend: null };
@@ -79,6 +94,7 @@ export function onAck(docId: string, newVersion: number): StateTransition {
     }
     default: {
       logger.warn("ack received while synchronized", { docId });
+      shadow.confirmedText = undefined;
       shadow.state = "synchronized";
       setShadow(shadow);
       return { newState: "synchronized", opToSend: null };
@@ -100,6 +116,8 @@ export function onRemoteOp(
   }
 
   let shadowText = shadow.text;
+  // A remote op is relative to the server's state, which is the confirmed text.
+  const confirmedBefore = shadow.confirmedText;
 
   try {
     if (shadow.inFlightOp && shadow.inFlightOp.length > 0) {
@@ -124,6 +142,13 @@ export function onRemoteOp(
 
   shadow.text = shadowText;
   shadow.version = newVersion;
+  if (confirmedBefore !== undefined) {
+    try {
+      shadow.confirmedText = applyOp(confirmedBefore, op);
+    } catch {
+      shadow.confirmedText = undefined;
+    }
+  }
 
   if (shadow.state === "awaitingAckWithBuffer" && shadow.bufferedOp) {
     shadow.bufferedOp = transformOps(op, shadow.bufferedOp, "left");

@@ -5,7 +5,7 @@
 // engines. The per-document correctness lives in `DocSyncEngine`.
 
 import { resolve, dirname } from "node:path";
-import { accessSync, mkdirSync, writeFileSync, renameSync, rmSync, readFileSync, readdirSync, statSync, existsSync, openSync, readSync, closeSync } from "node:fs";
+import { accessSync, mkdirSync, writeFileSync, renameSync, rmSync, rmdirSync, readFileSync, readdirSync, statSync, existsSync, openSync, readSync, closeSync } from "node:fs";
 import { CONFIG_DIR } from "../config.js";
 import { logger } from "../logger.js";
 import { loadStored, type StoredCookie } from "../connection/cookieStore.js";
@@ -13,6 +13,7 @@ import { discoverAndSaveCsrf, olPostJson, olDelete } from "../connection/http.js
 import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection/socket.js";
 import { setShadow, getShadow, removeShadow } from "../sync_engine/shadow.js";
 import { DocSyncEngine } from "../sync_engine/doc_sync.js";
+import { confirmedOf } from "../sync_engine/state_machine.js";
 import { FileWatcher } from "../watcher/watcher.js";
 import { markSelfWrite, markPathSelfWrite } from "../watcher/self_write.js";
 import { reconcileFile, relPath } from "../reconciliation/startup.js";
@@ -464,13 +465,24 @@ export class ProjectSync {
       logger.error(`  Tree: rename failed ${oldAbs} -> ${newAbs}: ${(err as Error).message}`);
       return;
     }
+    const oldPath = ent.path;
     ent.name = newName;
-    ent.path = rel;
-    if (ent.kind === "doc") {
-      const engine = this.engines.get(entityId);
-      engine?.setLocalPath(newAbs);
-    }
+    this.rebasePaths(oldPath, rel);
     logger.info(`  Tree: renamed ${oldAbs} -> ${newAbs}`);
+  }
+
+  /**
+   * After a rename or move, give the entity AND everything under it its new path,
+   * and point their engines at the new files. Updating only the folder itself left
+   * the children at their old paths: the watcher then reported them deleted there,
+   * and the daemon deleted them on Overleaf.
+   */
+  private rebasePaths(oldPath: string, newPath: string): void {
+    for (const e of this.mirror.values()) {
+      if (e.path !== oldPath && !e.path.startsWith(oldPath + "/")) continue;
+      e.path = newPath + e.path.slice(oldPath.length);
+      if (e.kind === "doc") this.engines.get(e.id)?.setLocalPath(this.absLocal(e.path));
+    }
   }
 
   private mirrorMove(entityId: string, destFolderId: string): void {
@@ -487,34 +499,61 @@ export class ProjectSync {
       logger.error(`  Tree: move failed ${oldAbs} -> ${newAbs}: ${(err as Error).message}`);
       return;
     }
+    const oldPath = ent.path;
     ent.parentId = destFolderId;
-    ent.path = rel;
-    if (ent.kind === "doc") {
-      this.engines.get(entityId)?.setLocalPath(newAbs);
-    }
+    this.rebasePaths(oldPath, rel);
     logger.info(`  Tree: moved ${oldAbs} -> ${newAbs}`);
   }
 
   private mirrorRemove(entityId: string): void {
     const ent = this.mirror.get(entityId);
     if (!ent) return;
-    const abs = this.absLocal(ent.path);
-    try {
-      rmSync(abs, { recursive: true, force: true });
-    } catch (err) {
-      logger.error(`  Tree: remove failed ${abs}: ${(err as Error).message}`);
-    }
-    // remove the entity and any descendants (folders contain children)
-    for (const [id, e] of [...this.mirror]) {
-      if (e.id === entityId || e.path === ent.path || e.path.startsWith(ent.path + "/")) {
-        this.mirror.delete(id);
-        if (e.kind === "doc") {
-          this.engines.delete(id);
-          removeShadow(id);
+    const under = (e: { id: string; path: string }) =>
+      e.id === entityId || e.path === ent.path || e.path.startsWith(ent.path + "/");
+    const removed = [...this.mirror.values()].filter(under);
+    // Delete only what Overleaf tracked, never untracked local files in a removed
+    // folder. A doc with local edits the server never confirmed is kept as
+    // <file>.unsynced instead of being deleted with it.
+    for (const e of removed.filter((x) => x.kind !== "folder")) {
+      const abs = this.absLocal(e.path);
+      try {
+        if (e.kind === "doc" && this.hasUnsyncedEdits(e.id, abs)) {
+          renameSync(abs, `${abs}.unsynced`);
+          logger.warn(`  Tree: ${e.path} was deleted on Overleaf but had unsynced local edits; kept as ${e.path}.unsynced`);
+        } else {
+          rmSync(abs, { force: true });
         }
+      } catch (err) {
+        logger.error(`  Tree: remove failed ${abs}: ${(err as Error).message}`);
+      }
+    }
+    // Folders last, deepest first, and only when nothing local is left in them.
+    for (const e of removed.filter((x) => x.kind === "folder").sort((a, b) => b.path.length - a.path.length)) {
+      try {
+        rmdirSync(this.absLocal(e.path));
+      } catch {
+        /* not empty: untracked local files stay */
+      }
+    }
+    for (const e of removed) {
+      this.mirror.delete(e.id);
+      if (e.kind === "doc") {
+        this.engines.delete(e.id);
+        removeShadow(e.id);
       }
     }
     logger.info(`  Tree: removed ${ent.path}`);
+  }
+
+  /** The file differs from what the server last confirmed for this doc. */
+  private hasUnsyncedEdits(docId: string, abs: string): boolean {
+    const shadow = getShadow(docId);
+    if (!shadow) return false;
+    try {
+      return readFileSync(abs, "utf-8") !== confirmedOf(shadow);
+    } catch {
+      return false;
+    }
   }
 
   /** True if rel is, or lies under, an entity that exists in the Overleaf project. */
@@ -645,6 +684,7 @@ export class ProjectSync {
     if (!ent) return;
     setTimeout(() => {
       if (existsSync(filePath)) return; // truncate-rewrite; file is back
+      if (this.mirror.get(ent.id)?.path !== rel) return; // moved or renamed meanwhile, not deleted
       void this.deleteRemoteEntity(ent.kind, ent.id, rel);
     }, 1_500);
   }

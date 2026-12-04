@@ -40,13 +40,14 @@ export const DEFAULT_IGNORE_PATTERNS = [
   "*.synctex.gz",
   "*.synctex(busy)",
   "*.remote", // olsyncd's own conflict sidecars
+  "*.unsynced", // local edits kept when Overleaf deleted their file
 ];
 
 export const IGNORE_TEMPLATE = `# .olsyncignore — local files olsyncd must never create in Overleaf.
 # Same syntax as .gitignore. Files already in the Overleaf project always sync.
 #
 # Built in (override with !pattern): node_modules/, __pycache__/, venv dirs,
-# _minted*/, *.synctex.gz, *.remote sidecars, and X.pdf when X.tex sits next
+# _minted*/, *.synctex.gz, *.remote and *.unsynced sidecars, and X.pdf when X.tex sits next
 # to it (the output of a local LaTeX build).
 #
 # Examples:
