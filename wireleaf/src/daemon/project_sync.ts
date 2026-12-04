@@ -545,6 +545,20 @@ export class ProjectSync {
     logger.info(`  Tree: removed ${ent.path}`);
   }
 
+  /** Move a local file to where the project now has it, if it is still at the old place. */
+  private moveLocal(fromRel: string, toRel: string): void {
+    const from = this.absLocal(fromRel);
+    const to = this.absLocal(toRel);
+    if (!existsSync(from) || existsSync(to)) return;
+    try {
+      mkdirSync(dirname(to), { recursive: true });
+      renameSync(from, to);
+      logger.info(`  Tree: ${fromRel} is now ${toRel} on Overleaf; moved locally`);
+    } catch (err) {
+      logger.error(`  Tree: could not move ${fromRel} -> ${toRel}: ${(err as Error).message}`);
+    }
+  }
+
   /** The file differs from what the server last confirmed for this doc. */
   private hasUnsyncedEdits(docId: string, abs: string): boolean {
     const shadow = getShadow(docId);
@@ -761,40 +775,49 @@ export class ProjectSync {
     }
     this.reconnecting = true;
     try {
-      // Re-fetch the project tree: docs/folders added or removed
-      // remotely while disconnected never generate structure events, so without a
-      // mirror rebuild they would be invisible to the daemon until restart.
+      // Re-fetch the project tree: docs/folders added or removed remotely while
+      // disconnected never generate structure events. Rebuilt from scratch, so
+      // entities that vanished really drop out.
       const root = this.socket?.joinedProject?.rootFolder?.[0];
-      if (root) this.buildMirror(root, "", null);
+      const oldPaths = new Map([...this.mirror.values()].map((e) => [e.id, e.path]));
+      if (root) {
+        this.mirror.clear();
+        this.buildMirror(root, "", null);
+      }
 
-      // Diff the mirror against the engines: re-join existing docs, create
-      // engines for new ones, drop engines for vanished ones.
       const seen = new Set<string>();
       for (const ent of this.mirror.values()) {
+        if (ent.kind !== "doc") continue;
         seen.add(ent.id);
-        let engine = this.engines.get(ent.id);
-        if (engine) {
-          // Existing engine: re-join + reconcile.
-          try {
-            const rec = await this.joinAndReconcile(engine.docId, engine.name, engine.localPath);
-            logger.info(`  ${engine.name}: ${rec}`);
-          } catch (err) {
-            logger.error(`  Failed to re-join ${engine.name}: ${(err as Error).message}`);
+        const engine = this.engines.get(ent.id);
+        try {
+          if (engine) {
+            // Renamed or moved on Overleaf while we were away: carry the local file
+            // (and any edits in it) to the new path before reconciling.
+            const was = oldPaths.get(ent.id);
+            if (was !== undefined && was !== ent.path) this.moveLocal(was, ent.path);
+            engine.setLocalPath(this.absLocal(ent.path));
+            await engine.reconcile();
+            logger.info(`  ${engine.name}: reconciled after reconnect`);
+          } else {
+            // New remote doc with no engine yet.
+            const fresh = new DocSyncEngine(ent.id, ent.name, this.absLocal(ent.path));
+            this.engines.set(ent.id, fresh);
+            const rec = await this.joinAndReconcile(fresh.docId, fresh.name, fresh.localPath);
+            logger.info(`  ${fresh.name}: ${rec} (new)`);
           }
-        } else if (ent.kind === "doc") {
-          // New remote doc with no engine yet.
-          engine = new DocSyncEngine(ent.id, ent.name, this.absLocal(ent.path));
-          this.engines.set(ent.id, engine);
-          const rec = await this.joinAndReconcile(engine.docId, engine.name, engine.localPath);
-          logger.info(`  ${engine.name}: ${rec} (new)`);
+        } catch (err) {
+          // One doc failing must not abandon the rest of the reconnect.
+          logger.error(`  Failed to reconcile ${ent.path}: ${(err as Error).message}`);
         }
       }
-      // Drop engines for docs that vanished from the mirror.
+      // Docs that vanished from the project: stop syncing them. Their local files
+      // stay (they may hold edits); a delete while offline is not applied blindly.
       for (const [id, engine] of this.engines) {
         if (!seen.has(id)) {
           this.engines.delete(id);
           removeShadow(id);
-          logger.info(`  ${engine.name}: removed (no longer in project)`);
+          logger.warn(`  ${engine.name}: no longer in the Overleaf project; local file kept, no longer synced`);
         }
       }
       logger.info("Reconnect complete.");

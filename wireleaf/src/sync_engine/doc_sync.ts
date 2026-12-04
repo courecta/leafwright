@@ -28,18 +28,40 @@ function blobHash(content: string): string {
   return createHash("sha1").update("blob " + content.length + "\x00" + content).digest("hex");
 }
 
+/** The engine's connection to the server; tests pass a fake. */
+export interface DocIo {
+  joinDoc: typeof joinDoc;
+  applyOtUpdate: typeof applyOtUpdate;
+  /** How long to wait for the server's echo confirming an edit. */
+  confirmMs: number;
+}
+
+const DEFAULT_IO: DocIo = { joinDoc, applyOtUpdate, confirmMs: 3_000 };
+
 export class DocSyncEngine {
   readonly docId: string;
   readonly name: string;
   private _localPath: string;
+  private readonly io: DocIo;
 
   private mutex = new Mutex();
   private pendingEdit: { baseVersion: number; resolve: () => void } | null = null;
 
-  constructor(docId: string, name: string, localPath: string) {
+  constructor(docId: string, name: string, localPath: string, io: Partial<DocIo> = {}) {
     this.docId = docId;
     this.name = name;
     this._localPath = localPath;
+    this.io = { ...DEFAULT_IO, ...io };
+  }
+
+  /**
+   * Bring the file and shadow back in line with the server after a reconnect, under
+   * this doc's lock so it can't interleave with a save or a remote op. Merges against
+   * what the server last confirmed (see resync), so an edit that was in flight when the
+   * connection dropped is kept, and pushed again if it never arrived.
+   */
+  reconcile(): Promise<void> {
+    return this.mutex.runExclusive(() => this.resync());
   }
 
   get localPath(): string {
@@ -180,7 +202,7 @@ export class DocSyncEngine {
    */
   async probe(): Promise<void> {
     return this.mutex.runExclusive(async () => {
-      const result = await joinDoc(this.docId);
+      const result = await this.io.joinDoc(this.docId);
       const shadow = getShadow(this.docId);
       if (shadow && result.version > shadow.version) {
         // Missed remote ops. Resetting only the shadow would leave the disk stale,
@@ -220,7 +242,7 @@ export class DocSyncEngine {
   async resync(): Promise<void> {
     try {
       const prevShadow = getShadow(this.docId);
-      const result = await joinDoc(this.docId);
+      const result = await this.io.joinDoc(this.docId);
       const serverText = result.docLines.join("\n");
 
       let diskText: string;
@@ -305,15 +327,15 @@ export class DocSyncEngine {
     });
 
     try {
-      await applyOtUpdate(this.docId, update);
+      await this.io.applyOtUpdate(this.docId, update);
 
       const ok = await Promise.race([
         confirmed.then(() => true),
-        new Promise<boolean>((r) => setTimeout(() => r(false), 3_000)),
+        new Promise<boolean>((r) => setTimeout(() => r(false), this.io.confirmMs)),
       ]);
 
       if (!ok) {
-        logger.warn(`  Edit to ${this.name} not confirmed by server echo within 3s - resyncing`);
+        logger.warn(`  Edit to ${this.name} not confirmed by server echo within ${this.io.confirmMs}ms - resyncing`);
         await this.resync();
         return;
       }
