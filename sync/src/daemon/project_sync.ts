@@ -21,14 +21,9 @@ import { isBinaryPath, uploadFile, downloadFile, BINARY_GLOBS } from "../binary_
 import { IgnoreMatcher } from "../watcher/ignore.js";
 import { Mutex } from "../sync_engine/mutex.js";
 import type { ProjectEntity, FolderEntity } from "../connection/projectTypes.js";
+import { ProjectTree } from "./project_tree.js";
 
-interface MirrorEntity {
-  id: string;
-  kind: "doc" | "file" | "folder";
-  name: string;
-  path: string; // relative to watch_dir (forward slashes)
-  parentId: string | null;
-}
+const STATUS_HEARTBEAT_MS = 60_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -53,7 +48,7 @@ export class ProjectSync {
   private socket: Awaited<ReturnType<typeof ensureSocketForProject>> | null = null;
   private project: ProjectEntity | null = null;
   private engines = new Map<string, DocSyncEngine>();
-  private mirror = new Map<string, MirrorEntity>();
+  private mirror = new ProjectTree();
   private rootFolderId: string | null = null;
   private identity: StoredCookie | null = null;
   private watcher: FileWatcher | null = null;
@@ -130,9 +125,10 @@ export class ProjectSync {
     this.socket.on("otUpdateError", (args: unknown[]) => {
       const err = args[0] as { doc_id?: string; error?: string } | undefined;
       logger.warn(`otUpdateError: ${err?.error ?? "unknown"} (doc ${err?.doc_id ?? "?"}) raw=${JSON.stringify(args[0])}`);
-      if (err?.doc_id) {
-        void this.onSocketReconnect();
-      }
+      // Reconcile just that doc (the server rejected one op); if the server also
+      // drops the connection, the reconnect path reconciles everything anyway.
+      const engine = err?.doc_id ? this.engines.get(err.doc_id) : undefined;
+      if (engine) void engine.reconcile();
     });
     this.socket.onReconnect = () => this.onSocketReconnect();
 
@@ -141,7 +137,7 @@ export class ProjectSync {
       dir: watch_dir,
       patterns: [...this.config.watch_globs, ...BINARY_GLOBS],
       debounceMs: this.config.debounce_ms,
-      onChange: (filePath: string, content: string) => this.handleFileChange(filePath, content),
+      onChange: (filePath: string) => this.handleFileChange(filePath),
       onAdd: (filePath: string) => this.handleLocalFileAdded(filePath),
       onUnlink: (filePath: string) => this.handleLocalFileRemoved(filePath),
       isIgnored: (filePath: string, isDir?: boolean) =>
@@ -203,8 +199,7 @@ export class ProjectSync {
       const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
       if (!exts.has(ext)) continue;
       const rel = relPath(this.config.watch_dir, filePath);
-      const known = [...this.mirror.values()].some((e) => e.path === rel);
-      if (known) continue;
+      if (this.mirror.atPath(rel)) continue;
       try {
         await this.handleLocalFileAdded(filePath);
         await sleep(300);
@@ -235,16 +230,23 @@ export class ProjectSync {
     return out;
   }
 
+  private lastStatus = "";
+  private lastStatusAt = 0;
+
+  /**
+   * Write .leafwright-sync/status.json when the per-file states changed, and at least
+   * once a minute so readers can tell the daemon is alive (its age is shown).
+   */
   private writeStatus(): void {
     const docs = this.docStatuses();
-    const status = {
-      pid: process.pid,
-      project: this.config.project_id,
-      docs,
-      updatedAt: Date.now(),
-    };
+    const key = JSON.stringify(docs);
+    const now = Date.now();
+    if (key === this.lastStatus && now - this.lastStatusAt < STATUS_HEARTBEAT_MS) return;
+    const status = { pid: process.pid, project: this.config.project_id, docs, updatedAt: now };
     try {
       writeFileSync(resolve(this.config.watch_dir, CONFIG_DIR, "status.json"), JSON.stringify(status, null, 2));
+      this.lastStatus = key;
+      this.lastStatusAt = now;
     } catch {
       /* best-effort */
     }
@@ -320,10 +322,8 @@ export class ProjectSync {
   }
 
   private findLocalFile(rel: string): string | null {
-    for (const ent of this.mirror.values()) {
-      if (ent.path === rel) return this.absLocal(ent.path);
-    }
-    return null;
+    const ent = this.mirror.atPath(rel);
+    return ent ? this.absLocal(ent.path) : null;
   }
 
   private buildMirror(folder: FolderEntity, parentPath: string, parentId: string | null): void {
@@ -478,9 +478,7 @@ export class ProjectSync {
    * and the daemon deleted them on Overleaf.
    */
   private rebasePaths(oldPath: string, newPath: string): void {
-    for (const e of this.mirror.values()) {
-      if (e.path !== oldPath && !e.path.startsWith(oldPath + "/")) continue;
-      e.path = newPath + e.path.slice(oldPath.length);
+    for (const e of this.mirror.rebase(oldPath, newPath)) {
       if (e.kind === "doc") this.engines.get(e.id)?.setLocalPath(this.absLocal(e.path));
     }
   }
@@ -508,9 +506,7 @@ export class ProjectSync {
   private mirrorRemove(entityId: string): void {
     const ent = this.mirror.get(entityId);
     if (!ent) return;
-    const under = (e: { id: string; path: string }) =>
-      e.id === entityId || e.path === ent.path || e.path.startsWith(ent.path + "/");
-    const removed = [...this.mirror.values()].filter(under);
+    const removed = this.mirror.under(ent.path);
     // Delete only what Overleaf tracked, never untracked local files in a removed
     // folder. A doc with local edits the server never confirmed is kept as
     // <file>.unsynced instead of being deleted with it.
@@ -572,10 +568,9 @@ export class ProjectSync {
 
   /** True if rel is, or lies under, an entity that exists in the Overleaf project. */
   private isTracked(rel: string): boolean {
-    for (const e of this.mirror.values()) {
-      if (e.path === rel || e.path.startsWith(rel + "/")) return true;
-    }
-    return false;
+    // Every folder holding a tracked entity is itself an entity, so "rel or something
+    // under it is tracked" is just "rel is in the tree". Runs on every watcher event.
+    return this.mirror.atPath(rel) !== undefined;
   }
 
   /**
@@ -589,10 +584,8 @@ export class ProjectSync {
 
   private folderIdForPath(relDir: string): string | null {
     if (!relDir) return this.rootFolderId;
-    for (const e of this.mirror.values()) {
-      if (e.kind === "folder" && e.path === relDir) return e.id;
-    }
-    return null;
+    const e = this.mirror.atPath(relDir);
+    return e?.kind === "folder" ? e.id : null;
   }
 
   /**
@@ -639,8 +632,7 @@ export class ProjectSync {
     const relDir = slash >= 0 ? rel.slice(0, slash) : "";
 
     // Skip self-writes and files already known in the mirror.
-    const isKnown = [...this.mirror.values()].some((e) => e.path === rel);
-    if (isKnown) return;
+    if (this.mirror.atPath(rel)) return;
     if (this.isLocallyIgnored(rel, false)) {
       logger.debug(`  Local->remote: ${rel} is ignored (.overleafignore)`);
       return;
@@ -694,8 +686,8 @@ export class ProjectSync {
   private handleLocalFileRemoved(filePath: string): void {
     if (!this.identity) return;
     const rel = relPath(this.config.watch_dir, filePath);
-    const ent = [...this.mirror.values()].find((e) => e.path === rel && e.kind !== "folder");
-    if (!ent) return;
+    const ent = this.mirror.atPath(rel);
+    if (!ent || ent.kind === "folder") return;
     setTimeout(() => {
       if (existsSync(filePath)) return; // truncate-rewrite; file is back
       if (this.mirror.get(ent.id)?.path !== rel) return; // moved or renamed meanwhile, not deleted
@@ -717,13 +709,13 @@ export class ProjectSync {
     }
   }
 
-  private handleFileChange(filePath: string, content: string): void {
+  private handleFileChange(filePath: string): void {
+    const rel = relPath(this.config.watch_dir, filePath);
+    const ent = this.mirror.atPath(rel);
     if (isBinaryPath(filePath)) {
       // Whole-file upload. Re-upload overwrites by name (verified: no duplicate),
       // and downloaded binaries are marked path-self-write so we never loop.
-      const rel = relPath(this.config.watch_dir, filePath);
-      const ent = [...this.mirror.values()].find((e) => e.path === rel && e.kind === "file");
-      if (ent && this.identity) {
+      if (ent?.kind === "file" && this.identity) {
         void uploadFile(
           this.config.server,
           this.config.project_id,
@@ -735,12 +727,10 @@ export class ProjectSync {
       }
       return;
     }
-    for (const engine of this.engines.values()) {
-      if (engine.localPath === filePath) {
-        void engine.handleLocalEdit(content);
-        return;
-      }
-    }
+    // The engine reads the file itself, under its lock; an echo of our own write
+    // equals its shadow and is a no-op there.
+    const engine = ent?.kind === "doc" ? this.engines.get(ent.id) : undefined;
+    if (engine) void engine.handleLocalEdit();
   }
 
   private handleRemoteEvent(args: unknown[]): void {

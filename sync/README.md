@@ -168,6 +168,7 @@ Your **session cookie** (and CSRF token) live in `~/.config/leafwright-sync/cook
 | `OL_CSRF` | auto-discovered | Override CSRF token discovery |
 | `OL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `OL_PROBE_INTERVAL_MS` | `1800000` | Liveness probe interval (0 disables the probe) |
+| `OL_POLL` | auto | `1` polls files every second instead of using the OS's change notifications (for network or container filesystems where those are unreliable); `0` forces native. Auto polls only for a Windows drive under WSL (`/mnt/c/...`) |
 | `OL_TUI_AGENT` | auto-detected | Agentic-coder binary for the TUI's right pane; `0` disables it |
 | `OL_TUI_REFRESH_MS` | `1000` | TUI tree/status/log refresh interval |
 

@@ -1,10 +1,14 @@
-// File watcher — wraps chokidar (inotify on Linux) with debounce + loop avoidance.
-// Uses polling by default for reliability across WSL/containers/remote filesystems.
+// File watcher — wraps chokidar with debounce + loop avoidance.
+//
+// Uses the OS's change notifications (inotify, FSEvents) by default: polling stats
+// every watched file every second, which made CPU grow with the size of the tree.
+// Polling is still used where native events are unreliable: OL_POLL=1, or a watch
+// directory on a Windows drive under WSL (/mnt/<drive>).
 
 import chokidar from "chokidar";
 import { statSync, readFileSync, type Stats } from "node:fs";
-import { extname } from "node:path";
-import { debounce } from "./debounce.js";
+import { extname, resolve } from "node:path";
+import { debouncePath } from "./debounce.js";
 import { isSelfWrite, isPathSelfWrite, markSelfWrite } from "./self_write.js";
 import { logger } from "../logger.js";
 import type { FSWatcher } from "chokidar";
@@ -15,12 +19,29 @@ export interface WatcherOptions {
   dir: string;
   patterns: string[];
   debounceMs: number;
-  onChange: (path: string, content: string) => void;
+  /** A watched file changed (debounced). The receiver reads it when it needs it. */
+  onChange: (path: string) => void;
   onAdd?: (path: string) => void;
   onUnlink?: (path: string) => void;
   /** Extra exclusions (e.g. .overleafignore). isDir is set when chokidar knows it. */
   isIgnored?: (path: string, isDir?: boolean) => boolean;
   usePolling?: boolean;
+}
+
+/** Whether to poll instead of using native change events. */
+export function shouldPoll(dir: string, env: NodeJS.ProcessEnv = process.env, wsl = isWsl()): boolean {
+  if (env.OL_POLL === "1") return true;
+  if (env.OL_POLL === "0") return false;
+  return wsl && /^\/mnt\/[a-z]\//i.test(resolve(dir) + "/");
+}
+
+function isWsl(): boolean {
+  if (process.platform !== "linux") return false;
+  try {
+    return /microsoft/i.test(readFileSync("/proc/version", "utf-8"));
+  } catch {
+    return false;
+  }
 }
 
 export class FileWatcher {
@@ -55,34 +76,26 @@ export class FileWatcher {
       },
       ignoreInitial: true,
       persistent: true,
-      usePolling: opts.usePolling ?? true,
+      usePolling: opts.usePolling ?? shouldPoll(opts.dir),
       interval: 1000,
     });
 
+    // No read here: a burst of saves is debounced by path, and the receiver reads
+    // the file once, when it acts. (Reading and hashing the whole file on every raw
+    // event, binaries included, was most of the watcher's cost.)
     this.watcher.on("change", (filePath: string) => {
       if (this.disposed) return;
       if (!this.matchesPattern(filePath)) return;
-      if (isPathSelfWrite(filePath)) return;
-
-      try {
-        const stat = statSync(filePath);
-        if (!stat.isFile()) return;
-      } catch {
-        return;
-      }
-
-      const content = readFileSync(filePath, "utf-8");
-
-      if (isSelfWrite(filePath, content)) {
-        logger.debug("ignoring self-write", { path: filePath });
-        return;
-      }
-
-      logger.debug("file changed", { path: filePath });
-      debounce(filePath, content, opts.debounceMs, (path, debouncedContent) => {
-        if (!isSelfWrite(path, debouncedContent)) {
-          opts.onChange(path, debouncedContent);
+      if (isPathSelfWrite(filePath)) return; // our own binary download
+      debouncePath(filePath, opts.debounceMs, (path) => {
+        if (this.disposed) return;
+        try {
+          if (!statSync(path).isFile()) return;
+        } catch {
+          return;
         }
+        logger.debug("file changed", { path });
+        opts.onChange(path);
       });
     });
 

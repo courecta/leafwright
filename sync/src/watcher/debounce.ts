@@ -1,46 +1,19 @@
-interface Pending {
-  content: string;
-  timer: NodeJS.Timeout;
-}
+// Coalesce bursts of watcher events per file: an editor's save often fires several.
 
-const pending = new Map<string, Pending>();
+const pending = new Map<string, NodeJS.Timeout>();
 
-export function debounce(
-  path: string,
-  content: string,
-  ms: number,
-  cb: (path: string, content: string) => void,
-): void {
+/** Call cb(path) once, ms after the last call for that path. */
+export function debouncePath(path: string, ms: number, cb: (path: string) => void): void {
   const existing = pending.get(path);
-  if (existing) {
-    clearTimeout(existing.timer);
-    existing.content = content;
-    existing.timer = setTimeout(() => {
-      pending.delete(path);
-      cb(path, content);
-    }, ms);
-  } else {
-    pending.set(path, {
-      content,
-      timer: setTimeout(() => {
-        pending.delete(path);
-        cb(path, content);
-      }, ms),
-    });
-  }
+  if (existing) clearTimeout(existing);
+  pending.set(path, setTimeout(() => {
+    pending.delete(path);
+    cb(path);
+  }, ms));
 }
 
-export function flush(path: string): void {
-  const p = pending.get(path);
-  if (p) {
-    clearTimeout(p.timer);
-    pending.delete(path);
-  }
-}
-
-export function flushAll(): void {
-  for (const [path, p] of pending) {
-    clearTimeout(p.timer);
-    pending.delete(path);
-  }
+/** Drop every pending callback (on shutdown). */
+export function cancelAll(): void {
+  for (const timer of pending.values()) clearTimeout(timer);
+  pending.clear();
 }
