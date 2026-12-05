@@ -117,7 +117,10 @@ def ref_add(project: Project, ref: str, key: str | None = None, pdf: str | None 
 
 
 def ref_list(project: Project) -> list[dict]:
+    from .code import CodeStore
+
     store = RefStore(project)
+    code = CodeStore(project)
     rows = []
     for ref in store.refs():
         meta = store.meta(ref.key) or {}
@@ -129,16 +132,40 @@ def ref_list(project: Project) -> list[dict]:
             "supplement": project.rel(supp) if supp.exists() else (meta.get("supplement") or {}).get("status"),
             "pages_txt": store.pages_path(ref.key).exists(),
             **({"withdrawn": meta["withdrawn"]} if meta.get("withdrawn") else {}),
+            **({"code": project.rel(code.path(ref.key))} if code.path(ref.key).is_dir() else {}),
         })
     return rows
 
 
 def ref_remove(project: Project, ref: str, keep_files: bool = False) -> dict:
-    return RefStore(project).remove(ref, keep_files=keep_files).to_dict()
+    from .code import CodeStore
+
+    r = RefStore(project).remove(ref, keep_files=keep_files)
+    if not keep_files and CodeStore(project).remove(r.key):
+        r.notes.append("removed its code too")
+    return r.to_dict()
 
 
 def ref_sync(project: Project, force: bool = False, refresh: bool = False) -> list[dict]:
-    return [r.to_dict() for r in RefStore(project).sync(force=force, refresh=refresh)]
+    from .code import CodeStore
+
+    rows = [r.to_dict() for r in RefStore(project).sync(force=force, refresh=refresh)]
+    return rows + [{**c, "key": f"{c['key']} (code)"} for c in CodeStore(project).sync()]
+
+
+def ref_code(project: Project, key: str, repo: str | None = None, update: bool = False,
+             candidates: bool = False, max_mb: float | None = None) -> dict:
+    """Clone a source's own code into refs/code/<key>/, pinned to a commit in refs/code.txt.
+    The repo is found from the paper's links and Hugging Face Papers unless given.
+    candidates: only list the repos the paper links to, with why each scored as it did."""
+    from .code import CodeStore
+
+    store = CodeStore(project)
+    if candidates:
+        if RefStore(project).find(key) is None:
+            raise LeafwrightError(f"`{key}` is not in refs/refs.txt")
+        return {"key": key, "candidates": [c.to_dict() for c in store.candidates(key)]}
+    return store.fetch(key, repo=repo, update=update, max_mb=max_mb)
 
 
 def ref_find(project: Project, text: str, key: str | None = None, limit: int = 20) -> list[dict]:

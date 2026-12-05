@@ -124,6 +124,13 @@ through OpenAlex; anything less than an exact match lists candidates instead of 
 - **Withdrawn papers**: an arXiv paper whose latest version withdraws it is refused, with
   the reason. An earlier version added explicitly (`<id>v1`) is marked withdrawn in
   `ref list`, and `check` warns where it is cited (`source-withdrawn`).
+- **Code**: `ref code <key>` clones the paper's own repository into `refs/code/<key>/`,
+  read-only and pinned: `refs/code.txt` records the commit, the clones stay out of git, and
+  `ref sync` restores them at that commit. The repository is the paper's link that says the
+  code is there (or is named after the method, or owned by an author), or its Hugging Face
+  Papers entry; when that is unclear it lists the candidates (`--candidates`) and you pick
+  one with `--repo`. Files over 1 MB (data, weights) are left out; `--update` moves the pin
+  to the latest commit. Nothing in a clone is run.
 - **Search**: `ref search` uses OpenAlex (all venues, citation counts); `--source arxiv`
   and `--source semanticscholar` (set `LEAFWRIGHT_S2_API_KEY`) also work. An arXiv id or
   DOI as the query looks that paper up directly.
@@ -217,6 +224,7 @@ exactly**: "a BLEU score of 41.8" fails against a page that says 41.0.
 leafwright init [dir] [--overleaf ID]
 leafwright ref add <arxiv id|doi|url|title>... [--key KEY] [--pdf FILE [--title T --authors 'A; B' --year Y --venue V]]
 leafwright ref list | remove <key> | sync [--force] [--refresh]
+leafwright ref code <key> [--repo URL] [--candidates] [--update] [--max-mb N]
 leafwright ref search <query> [--source openalex|arxiv|semanticscholar]
 leafwright ref find <text> [--key KEY] | page <key> <n|Sn> [--image] [--region R]
 leafwright claim add <id> --key K --page N|SN --quote Q [--text T] [--force]

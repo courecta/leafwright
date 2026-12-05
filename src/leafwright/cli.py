@@ -59,7 +59,7 @@ def cmd_ref_list(args) -> int:
     rows = api.ref_list(_project(args))
     lines = [f"{'ok ' if r['pdf'] else '-- '}{'S' if str(r.get('supplement') or '').endswith('.pdf') else ' '} "
              f"{r['key']:32} {r['title'][:60]}" + (f"  [{r['venue'][:30]}]" if r.get("venue") else "")
-             + ("  WITHDRAWN" if r.get("withdrawn") else "") for r in rows]
+             + ("  WITHDRAWN" if r.get("withdrawn") else "") + ("  +code" if r.get("code") else "") for r in rows]
     _out(rows, args.json, "\n".join(lines) if lines else "no sources yet; add one with `leafwright ref add`")
     return 0
 
@@ -78,6 +78,20 @@ def cmd_ref_sync(args) -> int:
             print(f"         note: {note}")
     print("refs.bib regenerated")
     return 1 if any(r["status"] == "error" for r in results) else 0
+
+
+def cmd_ref_code(args) -> int:
+    r = api.ref_code(_project(args), args.key, repo=args.repo, update=args.update,
+                     candidates=args.candidates, max_mb=args.max_mb)
+    if args.candidates:
+        text = "\n".join(f"{c['score']:3}  {c['url']}  ({c['why'] or 'no clues'}; pages "
+                         f"{', '.join(map(str, c['pages'])) or '-'})" for c in r["candidates"]) \
+            or "the paper links to no repository"
+    else:
+        text = f"{r['status']:8} {r['key']}  {r['path']}  {r['repo']} @ {r['commit'][:12]}"
+        text += "".join(f"\n         note: {n}" for n in r.get("notes", []))
+    _out(r, args.json, text)
+    return 0
 
 
 def cmd_ref_search(args) -> int:
@@ -279,6 +293,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--refresh", action="store_true",
                     help="look every paper up again (venue, supplement), keeping its PDF")
     sp.set_defaults(func=cmd_ref_sync)
+    sp = ref.add_parser("code", parents=[common],
+                        help="clone a source's own code into refs/code/<key>/, pinned to a commit")
+    sp.add_argument("key")
+    sp.add_argument("--repo", help="the repository to use, instead of the one found in the paper")
+    sp.add_argument("--candidates", action="store_true",
+                    help="only list the repositories the paper links to, and why each scored as it did")
+    sp.add_argument("--update", action="store_true", help="move the pin to the repository's latest commit")
+    sp.add_argument("--max-mb", type=float, help=f"size limit for the repository (default 500)")
+    json_flag(sp)
+    sp.set_defaults(func=cmd_ref_code)
     sp = ref.add_parser("search", parents=[common], help="search for papers (OpenAlex by default)")
     sp.add_argument("query")
     sp.add_argument("--limit", type=int, default=8)

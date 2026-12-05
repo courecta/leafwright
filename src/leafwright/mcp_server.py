@@ -102,6 +102,14 @@ def create_server(root: str | Path | None = None):
         return api.ref_add(project(), ref, key=key or None, pdf=pdf or None, title=title or None,
                            authors=authors or None, year=year or None, venue=venue or None)
 
+    @tool(ToolAnnotations(destructive_hint=False, open_world_hint=True))
+    def ref_code(key: str, repo: str = "", candidates: bool = False, update: bool = False) -> dict:
+        """Clone a source's own code (read-only, never run) into refs/code/<key>/, pinned to a
+        commit recorded in refs/code.txt. The repo is found from the paper's links and
+        Hugging Face Papers; if that is ambiguous you get the candidates: pass one as repo.
+        candidates: just list them. update: move the pin to the latest commit."""
+        return api.ref_code(project(), key, repo=repo or None, update=update, candidates=candidates)
+
     @tool(read_only)
     def ref_list() -> list[dict]:
         """List the project's sources with their keys and titles."""

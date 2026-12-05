@@ -17,7 +17,7 @@ from conftest import write_paper  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 
-TOOLS = {"init", "ref_search", "ref_add", "ref_list", "ref_remove", "ref_sync", "ref_find", "ref_page",
+TOOLS = {"init", "ref_search", "ref_add", "ref_list", "ref_remove", "ref_sync", "ref_find", "ref_page", "ref_code",
          "claim_add", "claim_list", "run", "results", "build", "check", "sync_status", "review_comments"}
 
 

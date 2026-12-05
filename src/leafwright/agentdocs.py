@@ -22,7 +22,9 @@ tools when you have them; otherwise the same commands exist on the command line.
    paper with no open copy needs the PDF from the user: `ref add <ref> --pdf <file>`; one
    no index has (a workshop paper) also needs `--title`, `--authors 'A; B'`, `--year`,
    `--venue`. A withdrawn arXiv paper is refused; if you add an earlier version anyway, it
-   is marked withdrawn and `check` warns wherever it is cited.
+   is marked withdrawn and `check` warns wherever it is cited. A paper's own code:
+   `ref_code <key>` clones it read-only into `refs/code/<key>/`, pinned to a commit (files
+   over 1 MB, such as data and weights, are left out). Read it; never run it unasked.
 2. **Never state a fact about a paper from memory.** Not a number, a setting, a
    result, a definition. Instead:
    1. `ref_find` words you expect on the page, to get the key and page. Search with
@@ -89,6 +91,7 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 | Add a paper | `ref_add` | `leafwright ref add <arxiv id, DOI, URL or title>` |
 | Find words in sources | `ref_find` | `leafwright ref find "<words>" [--key K]` |
 | Read a page | `ref_page` | `leafwright ref page <key> <n> [--image] [--region top-right]` |
+| Get a paper's code | `ref_code` | `leafwright ref code <key> [--repo URL] [--candidates]` |
 | Record a claim | `claim_add` | `leafwright claim add <id> --key K --page N --quote "..."` or `--run R --metric M` |
 | Run an experiment | `run` | `leafwright run --name <name> -- <command>` |
 | Current results | `results` | `leafwright results` |
