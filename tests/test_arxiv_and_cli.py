@@ -97,3 +97,19 @@ def test_ref_find_and_page(project, store, capsys):
     assert "vaswani2017attention p.7" in capsys.readouterr().out
     assert main(["ref", "page", "vaswani2017attention", "7", "--project", str(project.root)]) == 0
     assert "5.3 Optimizer" in capsys.readouterr().out
+
+
+def test_a_project_in_a_subfolder_is_pointed_to(tmp_path, monkeypatch):
+    """Running from a repository whose leafwright project lives in literature/ says so,
+    instead of suggesting an init that would scatter folders into the repository."""
+    import pytest
+
+    from leafwright import LeafwrightError
+    from leafwright.project import find_project
+
+    (tmp_path / "literature").mkdir()
+    (tmp_path / "literature" / "leafwright.toml").write_text("")
+    monkeypatch.delenv("LEAFWRIGHT_PROJECT", raising=False)
+    with pytest.raises(LeafwrightError, match=r"there is a project in literature/: run from there \(`cd literature`\) or pass `--project literature`"):
+        find_project(tmp_path)
+    assert find_project(tmp_path / "literature").root == (tmp_path / "literature").resolve()

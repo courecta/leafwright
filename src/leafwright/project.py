@@ -129,10 +129,28 @@ def find_project(start: str | Path | None = None) -> Project:
     for candidate in (here, *here.parents):
         if (candidate / CONFIG_NAME).is_file():
             return load_project(candidate)
+    # A repository may keep its leafwright project in a subfolder (say literature/):
+    # point there rather than suggest an `init` that would scatter folders here.
+    nearby = sorted(d for d in _subdirs(here) if (d / CONFIG_NAME).is_file())
+    if nearby:
+        where = ", ".join(f"{d.relative_to(here)}/" for d in nearby)
+        first = nearby[0].relative_to(here)
+        raise LeafwrightError(
+            f"no {CONFIG_NAME} in {here} or its parents, but there is a project in {where}: "
+            f"run from there (`cd {first}`) or pass `--project {first}`"
+        )
     raise LeafwrightError(
         f"no {CONFIG_NAME} found in {here} or its parents; run `leafwright init` "
         "(or the init tool) first"
     )
+
+
+def _subdirs(here: Path) -> list[Path]:
+    """Immediate subfolders, skipping hidden ones; empty if here can't be listed."""
+    try:
+        return [d for d in here.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    except OSError:
+        return []
 
 
 def init_project(root: Path, overleaf: str = "") -> tuple[Project, list[str]]:
