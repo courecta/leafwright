@@ -213,9 +213,12 @@ class RefStore:
     def lookup(self, ref: str) -> Found:
         return find_source(ref, self.client, self.http)
 
-    def add(self, ref: str, key: str | None = None, pdf: Path | None = None) -> Result:
+    def add(self, ref: str, key: str | None = None, pdf: Path | None = None,
+            manual: dict | None = None) -> Result:
         """Add a source: arXiv id or URL, DOI, OpenReview or proceedings URL, or an exact
-        title. Idempotent. With pdf, use that local file (a paywalled paper you have)."""
+        title. Idempotent. With pdf, use that local file (a paywalled paper you have); if
+        no index knows the paper, manual (title, authors, year, venue) describes it."""
+        manual = manual or {}
         existing = self.find(key or ref) or (self.find(ref) if key else None)
         if existing:
             if pdf:
@@ -224,7 +227,14 @@ class RefStore:
             result.status = "exists" if result.status == "ok" else result.status
             return result
 
-        found = self.lookup(ref)
+        try:
+            found = self.lookup(ref)
+        except LeafwrightError as e:
+            if not pdf:
+                raise
+            found = self._local_source(ref, manual, e)
+        if manual:
+            found.meta.update(manual)
         meta = found.meta
         # The same paper under another name (a title, the DOI of an arXiv paper...)?
         again = self.find(found.url) or (self.find(meta["arxiv_id"]) if meta.get("arxiv_id") else None)
@@ -235,7 +245,7 @@ class RefStore:
             return result
         key = self._unique_key(safe_key(key) if key else make_key(meta.get("title", ""), meta.get("authors", []),
                                                                      meta.get("year")))
-        new = Ref(key=key, url=found.url)
+        new = Ref(key=key, url=found.url or f"local:{key}")
         if pdf:
             self._use_local_pdf(key, pdf)
         # Download before recording, so refs.txt never lists a paper we failed to get.
@@ -250,6 +260,20 @@ class RefStore:
         result.status = "added"
         result.notes = found.notes + result.notes
         return result
+
+    @staticmethod
+    def _local_source(ref: str, manual: dict, why: LeafwrightError) -> Found:
+        """A paper no index has (a workshop paper, a thesis), described by the user."""
+        from .sources.lookup import _URLISH_RE
+
+        urlish = bool(_URLISH_RE.search(ref.strip()))
+        title = manual.get("title") or ("" if urlish else ref.strip())
+        if not title:
+            raise LeafwrightError(f"{why}. To add it from your PDF anyway, also give its --title "
+                                  "(and --authors 'A; B', --year, --venue)") from why
+        meta = {"source": "local", "title": title, **({"url": ref.strip()} if urlish else {})}
+        return Found(url=ref.strip() if urlish else "", meta=meta, pdf_urls=[],
+                     notes=[f"no index has this paper ({why}); added from your PDF and the details you gave"])
 
     def _use_local_pdf(self, key: str, pdf: Path) -> None:
         data = Path(pdf).expanduser().read_bytes()
@@ -294,7 +318,13 @@ class RefStore:
         pdf = self.pdf_path(ref.key)
         old = self.meta(ref.key) or {}
 
-        if found is None and (force or refresh or not old or not pdf.exists()):
+        local = old.get("source") == "local" or (found is not None and found.meta.get("source") == "local")
+        if local and found is None:
+            # Nothing to look up: the PDF came from the user.
+            if not pdf.exists():
+                raise LeafwrightError(f"{ref.key} was added from a local PDF that is gone; put it back at "
+                                      f"{self.project.rel(pdf)} or add it again with `ref add {ref.key} --pdf <file>`")
+        elif found is None and (force or refresh or not old or not pdf.exists()):
             found = self.lookup(ref.url)
         if found is not None:
             meta = {**found.meta}
@@ -308,7 +338,7 @@ class RefStore:
         else:
             meta = old
 
-        if force or not pdf.exists():
+        if (force and not local) or not pdf.exists():
             meta["pdf_url"] = self._download_pdf(found.pdf_urls if found else [], pdf)
             result.status = "updated"
         result.pdf = self.project.rel(pdf)

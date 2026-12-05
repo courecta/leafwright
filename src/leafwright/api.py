@@ -40,6 +40,9 @@ def ref_search(query: str, limit: int = 8, source: str = "openalex", abstract_ch
     from .sources.errors import SourceError
     from .sources.http import HttpClient
 
+    by_id = _search_by_id(query)
+    if by_id is not None:
+        return by_id
     try:
         if source == "openalex":
             from .sources import openalex
@@ -61,13 +64,56 @@ def ref_search(query: str, limit: int = 8, source: str = "openalex", abstract_ch
                     for p in search_semantic_scholar(query, limit=limit, client=HttpClient())
                     if p.arxiv_id or p.doi or p.url]
     except SourceError as e:
-        raise LeafwrightError(f"{source} search failed: {e}") from e
+        hint = ""
+        if "429" in str(e):
+            hint = (" (rate-limited: wait a minute and retry, or use --source openalex or arxiv" +
+                    ("; set LEAFWRIGHT_S2_API_KEY for higher limits)" if source == "semanticscholar" else ")"))
+        raise LeafwrightError(f"{source} search failed: {e}{hint}") from e
     raise LeafwrightError(f"unknown search source {source!r}; use one of {', '.join(SEARCH_SOURCES)}")
 
 
-def ref_add(project: Project, ref: str, key: str | None = None, pdf: str | None = None) -> dict:
-    """Add by arXiv id/URL, DOI, OpenReview or proceedings URL, or exact title."""
-    return RefStore(project).add(ref, key=key, pdf=Path(pdf) if pdf else None).to_dict()
+def _search_by_id(query: str) -> list[dict] | None:
+    """An arXiv id or DOI (or a URL with one) is a lookup, not a word search: the word
+    search finds nothing for "2405.19823". None if query is not an id."""
+    from .arxiv import arxiv_metadata, parse_arxiv_id
+    from .sources.identity import DOI_RE
+    from .sources.lookup import find_source, ijcai_doi
+
+    q = query.strip()
+    arxiv_id = parse_arxiv_id(q)
+    if arxiv_id:
+        try:
+            m = arxiv_metadata(Http(), arxiv_id)
+        except LeafwrightError:
+            return []
+        row = {"ref": m.arxiv_id, "key": make_key(m), "title": m.title, "year": m.year, "authors": m.authors[:5]}
+        if m.withdrawal:
+            row["withdrawn"] = m.withdrawal
+        return [row]
+    doi = ijcai_doi(q) or (q.split("doi.org/", 1)[1] if "doi.org/" in q else q)
+    if DOI_RE.match(doi):
+        from .sources.http import HttpClient
+
+        try:
+            found = find_source(doi, HttpClient(), Http())
+        except LeafwrightError:
+            return []
+        m = found.meta
+        return [{"ref": doi, "title": m.get("title", ""), "year": m.get("year", ""), "venue": m.get("venue"),
+                 "authors": (m.get("authors") or [])[:5], "doi": m.get("doi") or doi}]
+    return None
+
+
+def ref_add(project: Project, ref: str, key: str | None = None, pdf: str | None = None,
+            title: str | None = None, authors: str | list[str] | None = None, year: str | int | None = None,
+            venue: str | None = None) -> dict:
+    """Add by arXiv id/URL, DOI, OpenReview or proceedings URL, or exact title. With pdf,
+    a paper no index has can be added from its title/authors/year/venue."""
+    if isinstance(authors, str):
+        authors = [a.strip() for a in authors.split(";") if a.strip()]
+    manual = {k: v for k, v in {"title": title, "authors": authors, "year": str(year) if year else None,
+                                "venue": venue}.items() if v}
+    return RefStore(project).add(ref, key=key, pdf=Path(pdf) if pdf else None, manual=manual).to_dict()
 
 
 def ref_list(project: Project) -> list[dict]:
@@ -82,6 +128,7 @@ def ref_list(project: Project) -> list[dict]:
             "pdf": project.rel(store.pdf_path(ref.key)) if store.pdf_path(ref.key).exists() else None,
             "supplement": project.rel(supp) if supp.exists() else (meta.get("supplement") or {}).get("status"),
             "pages_txt": store.pages_path(ref.key).exists(),
+            **({"withdrawn": meta["withdrawn"]} if meta.get("withdrawn") else {}),
         })
     return rows
 

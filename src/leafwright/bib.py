@@ -74,6 +74,8 @@ def bibtex(key: str, meta: dict) -> str:
         fields += [("eprint", meta["arxiv_id"]), ("archivePrefix", "arXiv"),
                    ("primaryClass", meta.get("primary_category") or "")]
     fields.append(("url", meta.get("venue_url") or meta.get("url") or ""))
+    if etype == "misc" and meta.get("source") == "local" and venue:
+        fields.append(("howpublished", venue))
     if etype == "misc" and meta.get("journal_ref"):
         fields.append(("note", _escape(meta["journal_ref"])))
     body = ",\n".join(f"  {name} = {{{value}}}" for name, value in fields if value)

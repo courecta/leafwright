@@ -27,6 +27,9 @@ _URL_ID_RE = re.compile(rf"arxiv\.org/(?:abs|pdf|html)/({_NEW_ID}|{_OLD_ID})", r
 
 
 
+_WITHDRAWN_RE = re.compile(r"\bwithdr[ae]w|\bwithdrawn\b|\bwithdrawal\b", re.IGNORECASE)
+
+
 @dataclass
 class ArxivMeta:
     arxiv_id: str  # without version
@@ -38,6 +41,18 @@ class ArxivMeta:
     doi: str = ""
     journal_ref: str = ""
     version: str = ""  # "v7": the version these metadata (and the PDF) are from
+    comment: str = ""
+
+    @property
+    def withdrawal(self) -> str:
+        """Why this version withdraws the paper, or "" if it doesn't. A withdrawal is a
+        new version with no PDF; its comment (or abstract) gives the reason."""
+        if _WITHDRAWN_RE.search(self.comment):
+            return self.comment
+        # Old withdrawals replaced the abstract with the notice.
+        if re.match(r"\s*(?:this (?:paper|article|submission) (?:has been|is|was) )?withdrawn", self.abstract, re.I):
+            return self.abstract[:300].strip()
+        return ""
 
     @property
     def pdf_url(self) -> str:
@@ -49,7 +64,10 @@ class ArxivMeta:
         return f"https://arxiv.org/abs/{self.arxiv_id}{self.version}"
 
     def to_dict(self) -> dict:
-        return {"source": "arxiv", **asdict(self)}
+        d = {"source": "arxiv", **asdict(self)}
+        if not d["comment"]:
+            del d["comment"]
+        return d
 
 
 
@@ -136,6 +154,7 @@ def parse_entries(xml_text: str) -> list[ArxivMeta]:
                 primary_category=primary.get("term", "") if primary is not None else "",
                 doi=(entry.findtext("arxiv:doi", "", ATOM) or "").strip(),
                 journal_ref=(entry.findtext("arxiv:journal_ref", "", ATOM) or "").strip(),
+                comment=" ".join((entry.findtext("arxiv:comment", "", ATOM) or "").split()),
             )
         )
     return out

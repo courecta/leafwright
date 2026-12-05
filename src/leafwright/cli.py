@@ -41,7 +41,8 @@ def cmd_ref_add(args) -> int:
     failed = 0
     for ref in args.refs:
         try:
-            r = api.ref_add(project, ref, key=args.key, pdf=args.pdf)
+            r = api.ref_add(project, ref, key=args.key, pdf=args.pdf, title=args.title,
+                            authors=args.authors, year=args.year, venue=args.venue)
         except LeafwrightError as e:
             print(f"error  {ref}: {e}", file=sys.stderr)
             failed += 1
@@ -57,7 +58,8 @@ def cmd_ref_add(args) -> int:
 def cmd_ref_list(args) -> int:
     rows = api.ref_list(_project(args))
     lines = [f"{'ok ' if r['pdf'] else '-- '}{'S' if str(r.get('supplement') or '').endswith('.pdf') else ' '} "
-             f"{r['key']:32} {r['title'][:60]}" + (f"  [{r['venue'][:30]}]" if r.get("venue") else "") for r in rows]
+             f"{r['key']:32} {r['title'][:60]}" + (f"  [{r['venue'][:30]}]" if r.get("venue") else "")
+             + ("  WITHDRAWN" if r.get("withdrawn") else "") for r in rows]
     _out(rows, args.json, "\n".join(lines) if lines else "no sources yet; add one with `leafwright ref add`")
     return 0
 
@@ -261,6 +263,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("refs", nargs="+")
     sp.add_argument("--key", help="BibTeX key to use instead of the generated one")
     sp.add_argument("--pdf", help="use this local PDF (a paper you have but can't download)")
+    for flag, what in (("--title", "title"), ("--authors", "authors, separated by ';'"), ("--year", "year"),
+                       ("--venue", "venue")):
+        sp.add_argument(flag, help=f"with --pdf, for a paper no index has: its {what}")
     sp.set_defaults(func=cmd_ref_add)
     sp = ref.add_parser("list", parents=[common], help="list sources")
     json_flag(sp)

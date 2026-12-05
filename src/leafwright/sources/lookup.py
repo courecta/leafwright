@@ -7,13 +7,16 @@ import re
 from dataclasses import dataclass, field
 
 from .. import LeafwrightError
-from ..arxiv import Http, arxiv_metadata, parse_arxiv_id
+from ..arxiv import Http, arxiv_metadata, parse_arxiv_id, strip_version
 from . import openalex, supplements
 from .errors import SourceError
 from .http import HttpClient
 from .identity import DOI_RE, build_identity
 from .resolve import resolve
 
+# IJCAI proceedings pages and PDFs carry their DOI in the path: /proceedings/2026/0276.pdf
+# is 10.24963/ijcai.2026/276. The DOI route has the metadata the PDF link lacks.
+_IJCAI_RE = re.compile(r"ijcai\.org/proceedings/(\d{4})/0*(\d+)(?:\.pdf)?/?$", re.IGNORECASE)
 _URLISH_RE = re.compile(r"^(?:https?://|www\.)|^10\.\d{4,9}/", re.IGNORECASE)
 
 
@@ -26,8 +29,13 @@ class Found:
     notes: list[str] = field(default_factory=list)
 
 
+def ijcai_doi(ref: str) -> str | None:
+    m = _IJCAI_RE.search(ref.strip())
+    return f"10.24963/ijcai.{m.group(1)}/{int(m.group(2))}" if m else None
+
+
 def find_source(ref: str, client: HttpClient, arxiv_http: Http) -> Found:
-    ref = ref.strip()
+    ref = ijcai_doi(ref) or ref.strip()
     arxiv_id = parse_arxiv_id(ref)
     if arxiv_id:
         return from_arxiv(arxiv_id, client, arxiv_http)
@@ -38,8 +46,22 @@ def find_source(ref: str, client: HttpClient, arxiv_http: Http) -> Found:
 
 def from_arxiv(arxiv_id: str, client: HttpClient, arxiv_http: Http) -> Found:
     am = arxiv_metadata(arxiv_http, arxiv_id)
+    # A withdrawn paper's latest version is a notice with no PDF. Say so, instead of
+    # failing on the download or, worse, quietly using an earlier version.
+    latest = am if strip_version(arxiv_id) == arxiv_id else arxiv_metadata(arxiv_http, strip_version(arxiv_id))
+    reason = latest.withdrawal
+    if reason and latest.version == am.version:
+        n = int(latest.version[1:] or 1)
+        earlier = (f" Its earlier version is still on arXiv: if you have to read it, add `{am.arxiv_id}v{n - 1}`, "
+                   "and it will be marked withdrawn." if n > 1 else "")
+        raise LeafwrightError(f"arXiv {am.arxiv_id} was withdrawn ({latest.version}: \"{reason}\"). "
+                              f"Don't rely on it as a source.{earlier}")
     meta = {**am.to_dict(), "url": am.abs_url}
     found = Found(url=am.abs_url, meta=meta, pdf_urls=[am.pdf_url])
+    if reason:
+        meta["withdrawn"] = {"version": latest.version, "reason": reason}
+        found.notes.append(f"WITHDRAWN: arXiv {am.arxiv_id} was withdrawn in {latest.version} (\"{reason}\"); "
+                           f"{am.version} was added, marked withdrawn. Don't rely on it as a source.")
     # The PDF stays the arXiv one (page numbers are stable across sync); the published
     # version supplies the venue for refs.bib and, often, the supplementary material.
     work = openalex.by_arxiv(client, am.arxiv_id)

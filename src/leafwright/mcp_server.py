@@ -91,12 +91,16 @@ def create_server(root: str | Path | None = None):
         return api.ref_search(query, limit=limit, source=source)
 
     @tool()
-    def ref_add(ref: str, key: str = "") -> dict:
+    def ref_add(ref: str, key: str = "", pdf: str = "", title: str = "", authors: str = "",
+                year: str = "", venue: str = "") -> dict:
         """Add a source: an arXiv id or URL, a DOI, an OpenReview or proceedings URL
-        (NeurIPS, ICML/PMLR, ACL, CVF, JMLR), or an exact title. Downloads the PDF and,
+        (NeurIPS, ICML/PMLR, ACL, CVF, JMLR, IJCAI), or an exact title. Downloads the PDF and,
         when published, the supplementary material (pages S1, S2, ...); indexes the pages;
-        updates refs.bib with the published venue. Idempotent. Cite it as \\cite{key}."""
-        return api.ref_add(project(), ref, key=key or None)
+        updates refs.bib with the published venue. Idempotent. Cite it as \\cite{key}.
+        pdf: a local PDF of a paper you have but can't download. If no index knows the
+        paper, also give title (and authors separated by ';', year, venue)."""
+        return api.ref_add(project(), ref, key=key or None, pdf=pdf or None, title=title or None,
+                           authors=authors or None, year=year or None, venue=venue or None)
 
     @tool(read_only)
     def ref_list() -> list[dict]:

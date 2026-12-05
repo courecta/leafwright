@@ -14,10 +14,13 @@ tools when you have them; otherwise the same commands exist on the command line.
 
 1. **Cite only sources in `refs/`.** Find papers with `ref_search` and add them with
    `ref_add`: an arXiv id, a DOI, an OpenReview or proceedings URL (NeurIPS, ICML/PMLR,
-   ACL, CVF, JMLR), or an exact title. Cite them by key: `\cite{vaswani2017attention}`.
+   ACL, CVF, JMLR, IJCAI), or an exact title. Cite them by key: `\cite{vaswani2017attention}`.
    Supplementary material is fetched when the venue publishes it: its pages are `S1`,
    `S2`, ... (appendices, hyperparameters, extra results often live there). A paywalled
-   paper with no open copy needs the PDF from the user: `ref add <ref> --pdf <file>`.
+   paper with no open copy needs the PDF from the user: `ref add <ref> --pdf <file>`; one
+   no index has (a workshop paper) also needs `--title`, `--authors 'A; B'`, `--year`,
+   `--venue`. A withdrawn arXiv paper is refused; if you add an earlier version anyway, it
+   is marked withdrawn and `check` warns wherever it is cited.
 2. **Never state a fact about a paper from memory.** Not a number, a setting, a
    result, a definition. Instead:
    1. `ref_find` words you expect on the page, to get the key and page. Search with

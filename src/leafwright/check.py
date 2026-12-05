@@ -195,6 +195,20 @@ def check_supplements(project: Project, store: RefStore, cites) -> list[Finding]
     return out
 
 
+def check_withdrawn(project: Project, store: RefStore, cites, claims: list[Claim]) -> list[Finding]:
+    """A source its authors or arXiv withdrew: citing it as evidence needs a reason."""
+    used = {c.value for c in cites} | {c.source.key for c in claims if c.source}
+    out = []
+    for key in sorted(used & store.keys()):
+        w = (store.meta(key) or {}).get("withdrawn")
+        if w:
+            out.append(Finding("source-withdrawn", WARNING,
+                               f"`{key}` was withdrawn from arXiv in {w.get('version', '?')}: \"{w.get('reason', '')}\"",
+                               _rel(project, store.meta_path(key)),
+                               fix="drop it, or say in the text that it was withdrawn"))
+    return out
+
+
 def check_markers(project: Project, claims: list[Claim], markers) -> list[Finding]:
     out = []
     where = _rel(project, project.claims_path)
@@ -444,6 +458,7 @@ def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]
     findings += check_quotes(project, store, claims)
     findings += check_bib(project, store)
     findings += check_supplements(project, store, cites)
+    findings += check_withdrawn(project, store, cites, claims)
     findings += check_markers(project, claims, markers + code_markers)
     findings += check_results(project, claims, markers, sources)
     findings += check_sentences(project, claims, sources)

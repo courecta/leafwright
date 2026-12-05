@@ -117,9 +117,16 @@ through OpenAlex; anything less than an exact match lists candidates instead of 
   ACL, OpenReview), as `refs/<key>.supp.pdf`; from a zip, its largest PDF. Its pages are
   `S1`, `S2`, ... everywhere: `ref find`, `ref page <key> S3`, claims (`page: S3`), and
   citations (`\cite[Supp.~p.~3]{key}`).
-- **Paywalled papers**: `ref add <doi> --pdf <file>` uses a PDF you have.
+- **Paywalled papers**: `ref add <doi> --pdf <file>` uses a PDF you have. A paper no index
+  has (a workshop paper, a thesis) is added the same way with its details:
+  `ref add "<title>" --pdf <file> --authors "A. Lowe; B. Fung" --year 2026 --venue "..."`.
+  Such a source is never looked up again; its refs.txt entry is `local:<key>`.
+- **Withdrawn papers**: an arXiv paper whose latest version withdraws it is refused, with
+  the reason. An earlier version added explicitly (`<id>v1`) is marked withdrawn in
+  `ref list`, and `check` warns where it is cited (`source-withdrawn`).
 - **Search**: `ref search` uses OpenAlex (all venues, citation counts); `--source arxiv`
-  and `--source semanticscholar` (set `LEAFWRIGHT_S2_API_KEY`) also work.
+  and `--source semanticscholar` (set `LEAFWRIGHT_S2_API_KEY`) also work. An arXiv id or
+  DOI as the query looks that paper up directly.
 
 Upgrading a project from an earlier leafwright: `leafwright ref sync --refresh` looks every
 paper up again for venues and supplements, keeps the PDFs (so claims keep their pages),
@@ -208,7 +215,7 @@ exactly**: "a BLEU score of 41.8" fails against a page that says 41.0.
 
 ```
 leafwright init [dir] [--overleaf ID]
-leafwright ref add <arxiv id|doi|url|title>... [--key KEY] [--pdf FILE]
+leafwright ref add <arxiv id|doi|url|title>... [--key KEY] [--pdf FILE [--title T --authors 'A; B' --year Y --venue V]]
 leafwright ref list | remove <key> | sync [--force] [--refresh]
 leafwright ref search <query> [--source openalex|arxiv|semanticscholar]
 leafwright ref find <text> [--key KEY] | page <key> <n|Sn> [--image] [--region R]
