@@ -17,8 +17,10 @@ import type { ShareJsOp } from "../diff/diff_to_op.js";
 import { setShadow, removeShadow } from "../sync_engine/shadow.js";
 import { DocSyncEngine } from "../sync_engine/doc_sync.js";
 import { FileWatcher } from "../watcher/watcher.js";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { reconcileFile } from "../reconciliation/startup.js";
-import { BINARY_GLOBS } from "../binary_sync/assets.js";
+import { BINARY_GLOBS, downloadFile } from "../binary_sync/assets.js";
 import { SyncContext, type DaemonConfig } from "./context.js";
 import { RemoteTree } from "./remote_tree.js";
 import { LocalChanges } from "./local_changes.js";
@@ -96,6 +98,8 @@ export class ProjectSync {
       const rec = await this.joinAndReconcile(doc._id, doc.name, localPath);
       logger.info(`  ${doc.name} [${doc._id}] -> ${localPath} (${rec})`);
     }
+
+    await this.fetchMissingFiles();
 
     if (ctx.engines.size === 0) {
       // Still run the daemon loop: a collaborator may add a file, or a local
@@ -189,6 +193,33 @@ export class ProjectSync {
     disconnectActive();
     this.socket = null;
     logger.info("Daemon stopped.");
+  }
+
+  /**
+   * Create the project's folders and download binary files (figures, data) that
+   * are missing locally, as on a fresh clone. Files already on disk are left
+   * alone: a local copy is never overwritten at startup. Runs before the watcher
+   * starts, so these writes are not mistaken for local edits.
+   */
+  private async fetchMissingFiles(): Promise<void> {
+    const { ctx } = this;
+    let fetched = 0;
+    for (const e of [...ctx.mirror.values()]) {
+      if (!e.path) continue;
+      const abs = ctx.absLocal(e.path);
+      if (e.kind === "folder") {
+        mkdirSync(abs, { recursive: true });
+      } else if (e.kind === "file" && !existsSync(abs) && ctx.identity) {
+        mkdirSync(dirname(abs), { recursive: true });
+        try {
+          await downloadFile(ctx.config.server, ctx.config.project_id, e.id, ctx.identity, abs);
+          fetched++;
+        } catch (err) {
+          logger.warn(`  ${e.path}: download failed: ${(err as Error).message}`);
+        }
+      }
+    }
+    if (fetched) logger.info(`Downloaded ${fetched} missing file(s)`);
   }
 
   private collectDocs(folder: FolderEntity, parentPath = "", out: Array<{ _id: string; name: string; path: string }> = []): Array<{ _id: string; name: string; path: string }> {

@@ -32,6 +32,15 @@ test("reconcileFile: missing local writes server content (remote_only)", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("reconcileFile: missing local in a missing subfolder creates the folder (fresh clone)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "leafwright-sync-reconcile-"));
+  const p = join(dir, "sections", "intro", "doc.tex");
+  const r = reconcileFile(p, "server text", 3);
+  assert.equal(r.status, "remote_only");
+  assert.equal(readFileSync(p, "utf-8"), "server text");
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("reconcileFile: divergence without git writes .remote sidecar, keeps local (conflict)", () => {
   const dir = mkdtempSync(join(tmpdir(), "leafwright-sync-reconcile-"));
   const p = join(dir, "doc.tex");

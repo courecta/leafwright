@@ -9,9 +9,9 @@
 //   - divergent + no merge -> write server to a `.remote` sidecar, keep local,
 //                             surface a conflict. NEVER silently overwrite (G6).
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { resolve, relative, join } from "node:path";
+import { resolve, relative, join, dirname } from "node:path";
 import { logger } from "../logger.js";
 import { textToOps } from "../diff/diff_to_op.js";
 import { transformOps, applyOp } from "../ot/transform.js";
@@ -141,6 +141,8 @@ export function reconcileFile(
   const localContent = localExists ? readFileSync(localPath, "utf-8") : "";
 
   if (!localExists) {
+    // A fresh clone has none of the project's subfolders yet.
+    mkdirSync(dirname(localPath), { recursive: true });
     writeFileSync(localPath, serverText, "utf-8");
     return {
       path: localPath,
