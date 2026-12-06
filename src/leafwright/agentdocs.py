@@ -25,6 +25,10 @@ tools when you have them; otherwise the same commands exist on the command line.
    is marked withdrawn and `check` warns wherever it is cited. A paper's own code:
    `ref_code <key>` clones it read-only into `refs/code/<key>/`, pinned to a commit (files
    over 1 MB, such as data and weights, are left out). Read it; never run it unasked.
+   A fact about what the code does (a default, a window size, whether the evaluation
+   applies point adjustment) is evidence like a page: `ref_find` with `code` gives file
+   and line; `claim_add` with key, file, line and the line's text as the quote; cite it
+   as `\cite{key}`. A paper and its code can disagree: say which one you mean.
 2. **Never state a fact about a paper from memory.** Not a number, a setting, a
    result, a definition. Instead:
    1. `ref_find` words you expect on the page, to get the key and page. Search with
@@ -89,10 +93,10 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 | --- | --- | --- |
 | Find papers | `ref_search` | `leafwright ref search "<query>" [--source arxiv]` |
 | Add a paper | `ref_add` | `leafwright ref add <arxiv id, DOI, URL or title>` |
-| Find words in sources | `ref_find` | `leafwright ref find "<words>" [--key K]` |
+| Find words in sources | `ref_find` | `leafwright ref find "<words>" [--key K] [--code]` |
 | Read a page | `ref_page` | `leafwright ref page <key> <n> [--image] [--region top-right]` |
 | Get a paper's code | `ref_code` | `leafwright ref code <key> [--repo URL] [--candidates]` |
-| Record a claim | `claim_add` | `leafwright claim add <id> --key K --page N --quote "..."` or `--run R --metric M` |
+| Record a claim | `claim_add` | `leafwright claim add <id> --key K --page N --quote "..."`, `--key K --file F --line N --quote "..."` (code) or `--run R --metric M` |
 | Run an experiment | `run` | `leafwright run --name <name> -- <command>` |
 | Current results | `results` | `leafwright results` |
 | Compile, count pages | `build` | `leafwright build` |

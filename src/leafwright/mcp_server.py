@@ -127,10 +127,12 @@ def create_server(root: str | Path | None = None):
         return api.ref_sync(project(), force=force, refresh=refresh)
 
     @tool(read_only)
-    def ref_find(text: str, key: str = "", limit: int = 20) -> list[dict]:
+    def ref_find(text: str, key: str = "", limit: int = 20, code: bool = False) -> list[dict]:
         """Find exact words in the sources' page text (case and spacing don't matter).
-        Returns key, page and a snippet for each hit. Use it before ref_page."""
-        return api.ref_find(project(), text, key=key or None, limit=limit)
+        Returns key, page and a snippet for each hit. Use it before ref_page.
+        code: search the sources' cloned code (ref_code) instead; returns key, file, line,
+        the line's text and a permalink."""
+        return api.ref_find(project(), text, key=key or None, limit=limit, code=code)
 
     @tool(read_only, structured=False)
     def ref_page(key: str, page: int | str, image: bool = True, region: str = "") -> list:
@@ -166,14 +168,16 @@ def create_server(root: str | Path | None = None):
 
     @tool()
     def claim_add(id: str, text: str = "", key: str = "", page: int | str = 0, quote: str = "",
-                  run: str = "", metric: str = "") -> dict:
+                  run: str = "", metric: str = "", file: str = "", line: int = 0) -> dict:
         """Record a claim and its evidence, verified on the spot.
 
         About a paper: key, page (7, or "S3" for the supplement) and quote (copied
-        exactly from ref_page; numbers must match). About our results: run and metric. Returns the LaTeX to write; end the
-        sentence's line with `% claim: <id>`."""
+        exactly from ref_page; numbers must match). About a paper's code (ref_code): key,
+        file, line and quote (copied from that line). About our results: run and metric.
+        Returns the LaTeX to write; end the sentence's line with `% claim: <id>`."""
         return api.claim_add(project(), id, text=text, key=key or None, page=page or None,
-                             quote=quote or None, run=run or None, metric=metric or None)
+                             quote=quote or None, run=run or None, metric=metric or None,
+                             file=file or None, line=line or None)
 
     @tool(read_only)
     def claim_list() -> list[dict]:

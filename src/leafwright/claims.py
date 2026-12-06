@@ -17,8 +17,17 @@ _ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]+$")
 @dataclass
 class Source:
     key: str
-    page: int | str  # 7 for the paper, "S3" for its supplement
+    page: int | str | None  # 7 for the paper, "S3" for its supplement; None for code
     quote: str
+    file: str | None = None  # a file in the source's code (refs/code/<key>/), with line
+    line: int | None = None
+
+    @property
+    def is_code(self) -> bool:
+        return self.file is not None
+
+    def where(self) -> str:
+        return f"{self.key} {self.file}:{self.line}" if self.is_code else f"{self.key} p.{self.page}"
 
 
 @dataclass
@@ -33,6 +42,17 @@ class Claim:
 def _parse_source(raw, where: str) -> Source:
     if not isinstance(raw, dict):
         raise LeafwrightError(f"{where}: `source` must be a mapping with key, page, quote")
+    if "file" in raw:  # a claim about the source's code
+        missing = [k for k in ("key", "file", "line", "quote") if raw.get(k) in (None, "")]
+        if missing:
+            raise LeafwrightError(f"{where}: a code source is missing {', '.join(missing)}")
+        try:
+            line = int(raw["line"])
+        except (TypeError, ValueError):
+            line = 0
+        if line < 1:
+            raise LeafwrightError(f"{where}: line must be a line number from 1, not {raw['line']!r}")
+        return Source(key=str(raw["key"]), page=None, quote=str(raw["quote"]), file=str(raw["file"]), line=line)
     missing = [k for k in ("key", "page", "quote") if raw.get(k) in (None, "")]
     if missing:
         raise LeafwrightError(f"{where}: source is missing {', '.join(missing)}")
@@ -75,7 +95,10 @@ def append_claim(path: Path, claim: Claim) -> None:
     entry: dict = {"id": claim.id}
     if claim.text:
         entry["text"] = claim.text
-    if claim.source:
+    if claim.source and claim.source.is_code:
+        entry["source"] = {"key": claim.source.key, "file": claim.source.file, "line": claim.source.line,
+                           "quote": claim.source.quote}
+    elif claim.source:
         entry["source"] = {"key": claim.source.key, "page": claim.source.page,
                            "quote": claim.source.quote}
     if claim.result:

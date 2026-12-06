@@ -435,3 +435,128 @@ class CodeStore:
             return False
         _write_code(self.list_path, [r for r in rows if r.key != key])
         return True
+
+
+# -- reading and citing code ------------------------------------------------------------
+
+MIN_CODE_QUOTE = 8  # characters, ignoring spaces: "window=10" is enough, "lr" is not
+_SEARCH_MAX_BYTES = 1 << 20
+
+
+def permalink(url: str, commit: str, file: str, line: int | None = None) -> str:
+    """A link to the file (and line) at the pinned commit, for readers to check."""
+    host = url.split("/")[2]
+    if host == "gitlab.com":
+        link = f"{url}/-/blob/{commit}/{file}" + (f"#L{line}" if line else "")
+    elif host == "codeberg.org":
+        link = f"{url}/src/commit/{commit}/{file}" + (f"#L{line}" if line else "")
+    elif host == "bitbucket.org":
+        link = f"{url}/src/{commit}/{file}" + (f"#lines-{line}" if line else "")
+    else:
+        link = f"{url}/blob/{commit}/{file}" + (f"#L{line}" if line else "")
+    return link
+
+
+def _text_files(root: Path):
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if rel.parts[0] == ".git" or not path.is_file() or path.is_symlink():
+            continue
+        try:
+            if path.stat().st_size > _SEARCH_MAX_BYTES:
+                continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue  # binary
+        yield rel.as_posix(), data.decode("utf-8", errors="replace")
+
+
+def _squeeze(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def search_code(store: "CodeStore", text: str, key: str | None = None, limit: int = 20) -> list[dict]:
+    """Lines of the cloned code containing text (case and spacing don't matter)."""
+    needle = _squeeze(text).lower()
+    if not needle:
+        return []
+    rows = []
+    for r in store.rows():
+        if key and r.key != key:
+            continue
+        root = store.path(r.key)
+        if not root.is_dir():
+            continue
+        for rel, content in _text_files(root):
+            for n, line in enumerate(content.splitlines(), start=1):
+                if needle in _squeeze(line).lower():
+                    rows.append({"key": r.key, "file": rel, "line": n, "text": line.strip()[:200],
+                                 "permalink": permalink(r.url, r.commit, rel, n)})
+                    if len(rows) >= limit:
+                        return rows
+    return rows
+
+
+@dataclass
+class CodeVerdict:
+    ok: bool
+    problem: str = ""
+    found_line: int | None = None  # where the quote is, when not on the cited line
+
+    def explain(self, key: str, file: str, line: int) -> str:
+        if self.problem:
+            return self.problem
+        if self.found_line:
+            return f"the quote is in {key} {file} at line {self.found_line}, not line {line}"
+        return f"the quote is not in {key} {file}"
+
+
+def read_code_file(store: "CodeStore", key: str, file: str) -> tuple[CodeRef, str]:
+    """The text of file in key's clone, with problems explained (no clone, left out...)."""
+    row = store.get(key)
+    if row is None:
+        raise LeafwrightError(f"{key} has no code; fetch it with `ref code {key}`")
+    root = store.path(key)
+    if not root.is_dir():
+        raise LeafwrightError(f"{key}'s code is not on disk; `ref sync` restores it")
+    path = (root / file).resolve()
+    if not path.is_relative_to(root.resolve()) or Path(file).parts[:1] == (".git",):
+        raise LeafwrightError(f"{file} is not a file in {key}'s code")
+    if file in skipped_files(root):
+        raise LeafwrightError(f"{file} was left out of {key}'s clone (over {LARGE_FILE_MB} MB); "
+                              "cite a smaller file")
+    if not path.is_file():
+        raise LeafwrightError(f"{key}'s code (commit {row.commit[:12]}) has no file {file}")
+    return row, path.read_text(encoding="utf-8", errors="replace")
+
+
+def verify_code_quote(store: "CodeStore", key: str, file: str, line: int, quote: str) -> CodeVerdict:
+    """Is quote in file at line (it may run over several lines)? Spacing doesn't matter;
+    case and every other character do."""
+    q = _squeeze(quote)
+    if len(q) < MIN_CODE_QUOTE:
+        return CodeVerdict(False, f"quote is too short to prove anything (need {MIN_CODE_QUOTE}+ "
+                                  "characters, ignoring spaces)")
+    try:
+        _, content = read_code_file(store, key, file)
+    except LeafwrightError as e:
+        return CodeVerdict(False, str(e))
+    # The squeezed file, and the line each kept character came from.
+    chars, lines = [], []
+    for n, text in enumerate(content.splitlines(), start=1):
+        s = _squeeze(text)
+        chars.append(s)
+        lines.extend([n] * len(s))
+    flat = "".join(chars)
+    starts = []
+    i = flat.find(q)
+    while i != -1:
+        starts.append(lines[i])
+        i = flat.find(q, i + 1)
+    if line in starts:
+        return CodeVerdict(True)
+    if starts:
+        return CodeVerdict(False, found_line=min(starts, key=lambda s: abs(s - line)))
+    return CodeVerdict(False)

@@ -4,7 +4,10 @@ import pytest
 
 from leafwright import LeafwrightError, api
 from leafwright import code as codemod
+from leafwright.check import run_checks
 from leafwright.code import CodeStore, choose, find_candidates, load_code, normalize_repo
+
+from conftest import write_paper
 
 pymupdf = pytest.importorskip("pymupdf")
 
@@ -111,3 +114,82 @@ def test_clone_only_fetches_https(tmp_path):
     for url in ("file:///etc", "ssh://git@github.com/a/b", "/home/me/repo"):
         with pytest.raises(LeafwrightError, match="only https"):
             codemod.clone(url, tmp_path / "x")
+
+
+# -- searching and citing code ---------------------------------------------------------
+
+POT = '''import numpy as np
+
+def adjust_predicts(score, label,
+                    threshold=None, pred=None):
+    """Point adjustment."""
+    window = 10
+    return pred
+'''
+
+
+@pytest.fixture
+def cloned(project, store):
+    """vaswani2017attention with a (fake) pinned clone."""
+    cs = CodeStore(project)
+    cs._ensure_dir()
+    root = cs.path("vaswani2017attention")
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "pot.py").write_text(POT)
+    (root / "weights.bin").write_bytes(b"\0\1\2" * 100)
+    (root / ".git").mkdir()
+    (root / ".git" / codemod.SKIPPED_NAME).write_text("data/big.npy\n")
+    codemod._write_code(cs.list_path, [codemod.CodeRef("vaswani2017attention", "https://github.com/o/r", "a" * 40)])
+    return cs
+
+
+def test_find_in_code(project, cloned):
+    rows = api.ref_find(project, "WINDOW=10", code=True)
+    assert rows == [{"key": "vaswani2017attention", "file": "src/pot.py", "line": 6, "text": "window = 10",
+                     "permalink": f"https://github.com/o/r/blob/{'a' * 40}/src/pot.py#L6"}]
+    assert api.ref_find(project, "point adjustment", code=True, key="vaswani2017attention")[0]["line"] == 5
+
+
+def test_permalinks_per_host():
+    assert codemod.permalink("https://gitlab.com/o/r", "c", "a.py", 3) == "https://gitlab.com/o/r/-/blob/c/a.py#L3"
+    assert codemod.permalink("https://codeberg.org/o/r", "c", "a.py", 3) == \
+        "https://codeberg.org/o/r/src/commit/c/a.py#L3"
+
+
+def test_claim_about_code_is_verified(project, cloned):
+    r = api.claim_add(project, "tranad-pa", key="vaswani2017attention", file="src/pot.py", line=3,
+                      quote="def adjust_predicts(score, label, threshold=None")  # spans two lines
+    assert r["latex"] == r"\cite{vaswani2017attention} % claim: tranad-pa"
+    assert r["permalink"].endswith("/src/pot.py#L3")
+    assert api.claim_list(project)[0]["file"] == "src/pot.py"
+    with pytest.raises(LeafwrightError, match="at line 6, not line 2"):
+        api.claim_add(project, "w", key="vaswani2017attention", file="src/pot.py", line=2, quote="window = 10")
+    with pytest.raises(LeafwrightError, match="not in"):
+        api.claim_add(project, "w", key="vaswani2017attention", file="src/pot.py", line=6, quote="window = 100")
+    with pytest.raises(LeafwrightError, match="left out"):
+        api.claim_add(project, "w", key="vaswani2017attention", file="data/big.npy", line=1, quote="whatever it is")
+    with pytest.raises(LeafwrightError, match="not a file"):
+        api.claim_add(project, "w", key="vaswani2017attention", file="../../refs.txt", line=1, quote="anything at all")
+    with pytest.raises(LeafwrightError, match="too short"):
+        api.claim_add(project, "w", key="vaswani2017attention", file="src/pot.py", line=6, quote="win")
+
+
+def test_check_follows_the_code(project, cloned):
+    from conftest import write_claims
+
+    write_claims(project, """
+- id: win
+  source: {key: vaswani2017attention, file: src/pot.py, line: 6, quote: "window = 10"}
+""")
+    write_paper(project, r"The window is 10~\cite{vaswani2017attention}. % claim: win")
+    assert [f for f in run_checks(project) if f.level == "error"] == []
+    # The code changes under the pin (as after `ref code --update`): check notices.
+    (cloned.path("vaswani2017attention") / "src" / "pot.py").write_text(POT.replace("window = 10", "window = 5"))
+    f = [x for x in run_checks(project) if x.rule == "code-quote-on-line"]
+    assert len(f) == 1 and "not in vaswani2017attention src/pot.py" in f[0].message
+    (cloned.path("vaswani2017attention") / "src" / "pot.py").write_text("# moved\n" + POT)
+    f = [x for x in run_checks(project) if x.rule == "code-quote-nearby"]
+    assert len(f) == 1 and f[0].fix == "set line: 7"
+    # The sentence must cite the source; no page is needed.
+    write_paper(project, r"The window is 10. % claim: win")
+    assert any(x.rule == "cite-matches-claim" for x in run_checks(project))

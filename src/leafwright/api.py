@@ -168,10 +168,22 @@ def ref_code(project: Project, key: str, repo: str | None = None, update: bool =
     return store.fetch(key, repo=repo, update=update, max_mb=max_mb)
 
 
-def ref_find(project: Project, text: str, key: str | None = None, limit: int = 20) -> list[dict]:
+def ref_find(project: Project, text: str, key: str | None = None, limit: int = 20,
+             code: bool = False) -> list[dict]:
+    """Where text is in the sources: key and page for each hit; with code, key, file and
+    line in the sources' cloned code (`ref code`)."""
     store = RefStore(project)
     if key and store.find(key) is None:
         raise LeafwrightError(f"`{key}` is not in refs/refs.txt")
+    if code:
+        from .code import CodeStore, search_code
+
+        cs = CodeStore(project)
+        if key and cs.get(key) is None:
+            raise LeafwrightError(f"{key} has no code yet; fetch it with `ref code {key}`")
+        if not cs.rows():
+            raise LeafwrightError("no source has code yet; fetch it with `ref code <key>`")
+        return search_code(cs, text, key=key, limit=limit)
     keys = [key] if key else [r.key for r in store.refs()]
     rows: list[dict] = []
     for k in keys:
@@ -231,9 +243,11 @@ def ref_page_image(project: Project, key: str, page: int, region: str | None = N
 
 def claim_add(project: Project, id: str, text: str = "", key: str | None = None,
               page: int | None = None, quote: str | None = None, run: str | None = None,
-              metric: str | None = None, force: bool = False) -> dict:
-    """A source claim (key, page, quote) or a result claim (run, metric), verified first."""
-    is_source = any(v is not None for v in (key, page, quote))
+              metric: str | None = None, force: bool = False, file: str | None = None,
+              line: int | None = None) -> dict:
+    """A source claim (key, page, quote), a claim about a source's code (key, file, line,
+    quote) or a result claim (run, metric), verified first."""
+    is_source = any(v is not None for v in (key, page, quote, file, line))
     is_result = any(v is not None for v in (run, metric))
     if is_source == is_result:
         raise LeafwrightError("give either key, page and quote (a claim about a source) "
@@ -242,7 +256,30 @@ def claim_add(project: Project, id: str, text: str = "", key: str | None = None,
         raise LeafwrightError(f"claim `{id}` already exists in {project.rel(project.claims_path)}")
     out: dict = {"id": id}
 
-    if is_source:
+    if is_source and (file is not None or line is not None):
+        from .code import CodeStore, permalink, verify_code_quote
+
+        if key is None or not file or line is None or not quote or page is not None:
+            raise LeafwrightError("a claim about code needs key, file, line and quote (and no page)")
+        try:
+            line = int(line)
+        except (TypeError, ValueError):
+            raise LeafwrightError(f"line must be a number, not {line!r}") from None
+        if RefStore(project).find(key) is None:
+            raise LeafwrightError(f"`{key}` is not in refs/refs.txt; add it first (ref add)")
+        cs = CodeStore(project)
+        v = verify_code_quote(cs, key, file, line, quote)
+        if not v.ok and not force:
+            raise LeafwrightError(v.explain(key, file, line) +
+                                  ("" if v.problem or v.found_line else
+                                   f". Copy the line from the file (ref find \"<words>\" --code --key {key})"))
+        row = cs.get(key)
+        claim = Claim(id=id, text=text, source=Source(key, None, quote, file=file, line=line))
+        out.update(key=key, file=file, line=line, forced=not v.ok,
+                   commit=row.commit if row else None,
+                   permalink=permalink(row.url, row.commit, file, line) if row else None,
+                   latex=f"\\cite{{{key}}} % claim: {id}")
+    elif is_source:
         if key is None or page is None or not quote:
             raise LeafwrightError("a source claim needs key, page and quote")
         page = _page(page)
@@ -278,7 +315,9 @@ def claim_list(project: Project) -> list[dict]:
     rows = []
     for c in load_claims(project.claims_path):
         row: dict = {"id": c.id, "text": c.text}
-        if c.source:
+        if c.source and c.source.is_code:
+            row.update(key=c.source.key, file=c.source.file, line=c.source.line, quote=c.source.quote)
+        elif c.source:
             row.update(key=c.source.key, page=c.source.page, quote=c.source.quote)
         if c.result:
             row.update(result=c.result)

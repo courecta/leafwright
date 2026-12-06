@@ -142,6 +142,9 @@ def check_quotes(project: Project, store: RefStore, claims: list[Claim]) -> list
             out.append(Finding("quote-on-page", ERROR, f"{label} cites `{s.key}`, which is not in refs/refs.txt",
                                where, fix="leafwright ref add <arxiv id or url>"))
             continue
+        if s.is_code:
+            out += _check_code_quote(project, claim, where)
+            continue
         try:
             v = verify_quote(store, s.key, s.page, s.quote)
         except LeafwrightError as e:
@@ -163,6 +166,21 @@ def check_quotes(project: Project, store: RefStore, claims: list[Claim]) -> list
                                fix=f"leafwright ref find \"<words from the quote>\" --key {s.key}, "
                                    "then copy the quote from that page"))
     return out
+
+
+def _check_code_quote(project: Project, claim: Claim, where: str) -> list[Finding]:
+    from .code import CodeStore, verify_code_quote
+
+    s = claim.source
+    v = verify_code_quote(CodeStore(project), s.key, s.file, s.line, s.quote)
+    if v.ok:
+        return []
+    message = f"claim `{claim.id}`: {v.explain(s.key, s.file, s.line)}"
+    if v.found_line:
+        return [Finding("code-quote-nearby", WARNING, message, where, fix=f"set line: {v.found_line}")]
+    fix = (f"leafwright ref sync" if "not on disk" in message else
+           f"leafwright ref find \"<words from the quote>\" --code --key {s.key}, then copy the line")
+    return [Finding("code-quote-on-line", ERROR, message, where, fix=fix)]
 
 
 def check_bib(project: Project, store: RefStore) -> list[Finding]:
@@ -353,6 +371,12 @@ def check_sentences(project: Project, claims: list[Claim], sources) -> list[Find
             cites = cites_in(span.code)
             for c in source_claims:
                 pages = [p for k, p in cites if k == c.source.key]
+                if c.source.is_code:
+                    if not pages:
+                        out.append(Finding("cite-matches-claim", ERROR,
+                                           f"claim `{c.id}` quotes {c.source.key}'s code, but this sentence "
+                                           "doesn't cite it", where, span.end, f"add \\cite{{{c.source.key}}}"))
+                    continue
                 cite_arg = (f"Supp.~p.~{page_number(c.source.page)}" if is_supp(c.source.page)
                             else f"p.~{c.source.page}")
                 if not pages:

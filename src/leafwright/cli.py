@@ -103,8 +103,11 @@ def cmd_ref_search(args) -> int:
 
 
 def cmd_ref_find(args) -> int:
-    rows = api.ref_find(_project(args), args.text, key=args.key, limit=args.limit)
-    text = "\n".join(f"{r['key']} p.{r['page']}: {r['snippet']}" for r in rows) or "not found"
+    rows = api.ref_find(_project(args), args.text, key=args.key, limit=args.limit, code=args.code)
+    if args.code:
+        text = "\n".join(f"{r['key']} {r['file']}:{r['line']}: {r['text']}" for r in rows) or "not found"
+    else:
+        text = "\n".join(f"{r['key']} p.{r['page']}: {r['snippet']}" for r in rows) or "not found"
     _out(rows, args.json, text)
     return 0 if rows else 1
 
@@ -125,8 +128,13 @@ def cmd_ref_page(args) -> int:
 
 def cmd_claim_add(args) -> int:
     r = api.claim_add(_project(args), args.id, text=args.text or "", key=args.key, page=args.page,
-                      quote=args.quote, run=args.run, metric=args.metric, force=args.force)
-    if "key" in r:
+                      quote=args.quote, run=args.run, metric=args.metric, force=args.force,
+                      file=args.file, line=args.line)
+    if "file" in r:
+        print(f"added claim {r['id']} ({r['key']} {r['file']}:{r['line']} at {(r['commit'] or '')[:12]})")
+        if r.get("permalink"):
+            print(f"permalink:     {r['permalink']}")
+    elif "key" in r:
         print(f"added claim {r['id']} ({r['key']} p.{r['page']}, match {r['match']:.0%})")
     else:
         print(f"added claim {r['id']} (run {r['run']}, {r['metric']} = {r['value']})")
@@ -138,6 +146,8 @@ def cmd_claim_list(args) -> int:
     rows = api.claim_list(_project(args))
 
     def evidence(r):
+        if "file" in r:
+            return f"{r['key']} {r['file']}:{r['line']}"
         if "key" in r:
             return f"{r['key']} p.{r['page']}"
         res = r.get("result") or {}
@@ -311,6 +321,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_ref_search)
     sp = ref.add_parser("find", parents=[common], help="find text in the sources; prints key and page")
     sp.add_argument("text")
+    sp.add_argument("--code", action="store_true", help="search the sources' code (ref code) instead; "
+                    "prints key, file and line")
     sp.add_argument("--key", help="search one source only")
     sp.add_argument("--limit", type=int, default=20)
     json_flag(sp)
@@ -331,7 +343,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("id")
     sp.add_argument("--key", help="source key (a claim about a paper)")
     sp.add_argument("--page", help="PDF page counting from 1, or S3 for the supplement's page 3")
-    sp.add_argument("--quote", help="exact words from that page")
+    sp.add_argument("--quote", help="exact words from that page (or that line of code)")
+    sp.add_argument("--file", help="a file in the source's code, refs/code/<key>/ (a claim about its code)")
+    sp.add_argument("--line", type=int, help="the line in --file where the quote starts")
     sp.add_argument("--run", help="run name (a claim about our results)")
     sp.add_argument("--metric", help="metric logged by that run")
     sp.add_argument("--text", help="the claim as stated in the paper")

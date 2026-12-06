@@ -131,6 +131,12 @@ through OpenAlex; anything less than an exact match lists candidates instead of 
   Papers entry; when that is unclear it lists the candidates (`--candidates`) and you pick
   one with `--repo`. Files over 1 MB (data, weights) are left out; `--update` moves the pin
   to the latest commit. Nothing in a clone is run.
+- **Claims about code**: `ref find "<words>" --code` searches the clones (key, file, line).
+  A claim can cite a line instead of a page: `claim add <id> --key K --file src/models.py
+  --line 498 --quote "self.n_window = 10"`. It prints a permalink to that line at the
+  pinned commit; `check` verifies the quote is on that line (`code-quote-on-line`; a few
+  lines off is `code-quote-nearby`), so moving the pin with `--update` shows which claims
+  the new code no longer supports. The sentence cites `\cite{K}` with no page.
 - **Search**: `ref search` uses OpenAlex (all venues, citation counts); `--source arxiv`
   and `--source semanticscholar` (set `LEAFWRIGHT_S2_API_KEY`) also work. An arXiv id or
   DOI as the query looks that paper up directly.
@@ -226,8 +232,9 @@ leafwright ref add <arxiv id|doi|url|title>... [--key KEY] [--pdf FILE [--title 
 leafwright ref list | remove <key> | sync [--force] [--refresh]
 leafwright ref code <key> [--repo URL] [--candidates] [--update] [--max-mb N]
 leafwright ref search <query> [--source openalex|arxiv|semanticscholar]
-leafwright ref find <text> [--key KEY] | page <key> <n|Sn> [--image] [--region R]
+leafwright ref find <text> [--key KEY] [--code] | page <key> <n|Sn> [--image] [--region R]
 leafwright claim add <id> --key K --page N|SN --quote Q [--text T] [--force]
+leafwright claim add <id> --key K --file F --line N --quote Q [--text T] [--force]
 leafwright claim add <id> --run R --metric M [--text T]
 leafwright claim list
 leafwright run [--name NAME] [-q] [--timeout S] -- <command>
