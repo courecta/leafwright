@@ -70,6 +70,14 @@ tools when you have them; otherwise the same commands exist on the command line.
    follows `[paper] main` in `leafwright.toml` and the files it brings in. If `check` says
    `paper-main`, ask the user which file you're working on, and set `main` to it; when
    they move to another version later, change it.
+   **A paper written before leafwright** cites the authors' own `.bib` and states facts
+   with no claims. When the user asks to adopt it: `ref_import` brings their `.bib` into
+   `refs/` under their keys (a key like `em:86` becomes an alias, listed by `ref_list`),
+   fetching each paper it can; one it can't (a book, a paywalled paper) is `bib_only`:
+   citable, but a claim about it needs its PDF from the user. The user then records what
+   is already in the paper with `leafwright check --baseline`, in a terminal; `check`
+   reports only new findings after that, plus a `baselined` count. Never run
+   `--baseline` yourself. A line you edit is new: claim its facts like any you write.
 6. **Done means `check` passes.** Run it after each writing session and fix every error;
    each finding names the file, line and fix. Fix warnings too, or say why not. If a
    LaTeX compiler is available, `build` the paper and look at the PDF.
@@ -104,11 +112,12 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 | Find words in sources | `ref_find` | `leafwright ref find "<words>" [--key K] [--code]` |
 | Read a page | `ref_page` | `leafwright ref page <key> <n> [--image] [--region top-right]` |
 | Get a paper's code | `ref_code` | `leafwright ref code <key> [--repo URL] [--candidates]` |
+| Import the authors' .bib | `ref_import` | `leafwright ref import [file.bib ...] [--dry-run]` |
 | Record a claim | `claim_add` | `leafwright claim add <id> --key K --page N --quote "..."`, `--key K --file F --line N --quote "..."` (code) or `--run R --metric M` |
 | Run an experiment | `run` | `leafwright run --name <name> -- <command>` |
 | Current results | `results` | `leafwright results` |
 | Compile, count pages | `build` | `leafwright build` |
-| Check everything | `check` | `leafwright check [--json]` |
+| Check everything | `check` | `leafwright check [--json] [--all]` (`--all` includes the baseline) |
 | Overleaf sync state | `sync_status` | `leafwright sync status` (also `sync setup`, `start`, `stop`) |
 | Review comments | `review_comments` | `leafwright sync comments [--resolved]` |
 

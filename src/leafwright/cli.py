@@ -59,8 +59,34 @@ def cmd_ref_list(args) -> int:
     rows = api.ref_list(_project(args))
     lines = [f"{'ok ' if r['pdf'] else '-- '}{'S' if str(r.get('supplement') or '').endswith('.pdf') else ' '} "
              f"{r['key']:32} {r['title'][:60]}" + (f"  [{r['venue'][:30]}]" if r.get("venue") else "")
-             + ("  WITHDRAWN" if r.get("withdrawn") else "") + ("  +code" if r.get("code") else "") for r in rows]
+             + ("  WITHDRAWN" if r.get("withdrawn") else "") + ("  +code" if r.get("code") else "")
+             + ("  BIB ONLY" if r.get("bib_only") else "")
+             + (f"  (also {', '.join(r['aliases'])})" if r.get("aliases") else "") for r in rows]
     _out(rows, args.json, "\n".join(lines) if lines else "no sources yet; add one with `leafwright ref add`")
+    return 0
+
+
+def cmd_ref_import(args) -> int:
+    def show(row) -> None:
+        if args.json:
+            return
+        stored = f" -> {row.stored_as}" if row.stored_as and row.stored_as != row.key else ""
+        via = f" (by {row.via})" if row.via else ""
+        print(f"{row.status:9} {row.key}{stored}{via}  {row.title[:60]}", flush=True)
+        for note in row.notes:
+            print(f"          {note[:300]}", flush=True)
+
+    r = api.ref_import(_project(args), args.bib or None, dry_run=args.dry_run, retry=not args.no_retry, progress=show)
+    if args.json:
+        print(json.dumps(r, indent=2, ensure_ascii=False))
+        return 0
+    for note in r["notes"]:
+        print(f"note: {note}")
+    summary = ", ".join(f"{n} {s}" for s, n in sorted(r["counts"].items()))
+    print(f"\n{'would import' if r['dry_run'] else 'imported'} {', '.join(r['files'])}: {summary}")
+    if r["counts"].get("bib-only"):
+        print("bib-only entries can be cited but not quoted: add a PDF with `leafwright ref add <key> --pdf <file>`, "
+              "or run the import again later to retry them")
     return 0
 
 
@@ -243,14 +269,39 @@ def cmd_sync(args) -> int:
 def cmd_check(args) -> int:
     from .check import Finding
 
-    r = api.check(_project(args))
+    if args.baseline:
+        return _write_baseline(_project(args))
+    r = api.check(_project(args), all=args.all)
     if args.json:
         print(json.dumps(r, indent=2, ensure_ascii=False))
     else:
         for f in r["findings"]:
             print(Finding(**f).format())
+        if r["baselined"]:
+            print(f"\n{r['baselined']} finding(s) were already in the paper when it was adopted "
+                  "(notes/baseline.yaml); `leafwright check --all` lists them")
         print(f"\n{'ok' if r['ok'] else 'FAIL'}: {r['errors']} error(s), {r['warnings']} warning(s)")
     return 0 if r["ok"] else 1
+
+
+def _write_baseline(project) -> int:
+    """Only a person at a terminal may set findings aside: an agent's shell has no TTY."""
+    import sys
+
+    if not sys.stdin.isatty():
+        print("error: `check --baseline` must be run by a person in a terminal: it hides the paper's "
+              "current findings from check. Agents: never run it; fix the findings instead.", file=sys.stderr)
+        return 2
+    r = api.check(project, all=True)
+    lines = [f for f in r["findings"] if f.get("line") and str(f.get("file", "")).endswith(".tex")]
+    print(f"This records {len(lines)} finding(s) in the paper's LaTeX as already there: `check` will stop "
+          "reporting them\n(`check --all` still lists them; editing a line makes its findings new).")
+    if input("Type yes to record them: ").strip().lower() != "yes":
+        print("nothing recorded")
+        return 1
+    out = api.check_baseline(project)
+    print(f"recorded {out['recorded']} finding(s) in {out['file']}")
+    return 0
 
 
 def cmd_mcp(args) -> int:
@@ -299,6 +350,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("ref")
     sp.add_argument("--keep-files", action="store_true")
     sp.set_defaults(func=cmd_ref_remove)
+    sp = ref.add_parser("import", parents=[common],
+                        help="import the authors' .bib (default: the ones the main paper uses) under their keys")
+    sp.add_argument("bib", nargs="*", help=".bib files (paths from the project or from paper/)")
+    sp.add_argument("--dry-run", action="store_true", help="look the entries up, but change nothing")
+    sp.add_argument("--no-retry", action="store_true", help="don't look up bib-only entries again")
+    json_flag(sp)
+    sp.set_defaults(func=cmd_ref_import)
     sp = ref.add_parser("sync", parents=[common], help="fetch anything missing; rebuild page text and agent.bib")
     sp.add_argument("--force", action="store_true", help="re-download and re-extract everything")
     sp.add_argument("--refresh", action="store_true",
@@ -391,6 +449,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_build)
 
     sp = sub.add_parser("check", parents=[common], help="check the paper against its evidence")
+    sp.add_argument("--all", action="store_true", help="also list findings recorded in notes/baseline.yaml")
+    sp.add_argument("--baseline", action="store_true",
+                    help="record the paper's current findings as already there (people only, in a terminal)")
     json_flag(sp)
     sp.set_defaults(func=cmd_check)
 

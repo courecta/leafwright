@@ -195,6 +195,31 @@ local one overlap, the daemon keeps the local file and saves Overleaf's as `<fil
 `check` fails until it is merged and deleted. Overleaf is optional: without it, `paper/`
 is a normal LaTeX folder.
 
+## Adopting an existing paper
+
+A paper written before leafwright cites the authors' own `.bib` and states facts nobody
+recorded claims for, so `check` would report hundreds of errors. Two steps adopt it
+without rewriting it:
+
+```bash
+leafwright ref import --dry-run    # what would happen: entries found, already there, bib only
+leafwright ref import              # the .bib files the main paper uses, or name them
+leafwright check --baseline        # in a terminal: record what's already in the paper
+```
+
+`ref import` looks each entry up (DOI, arXiv id, URL, then title, which must match the
+entry's) and fetches it like `ref add`, keeping the authors' key: one that isn't a safe
+file name (`em:86`), or names a paper already in `refs/`, becomes an alias in
+`refs/aliases.txt`. An entry it can't fetch (a book, a website, a paywalled paper) is kept
+*bib only*: citing it passes `check`, a claim about it is refused until its PDF is added
+(`ref add <key> --pdf <file>`). Running it again retries the bib-only entries.
+
+`check --baseline` records the current findings in the paper's LaTeX in
+`notes/baseline.yaml`, by rule, file and line text. After that `check` reports only new
+findings and a count of the recorded ones; `check --all` lists them all. Editing a line
+makes its findings new, so whoever changes a sentence answers for it. Only a person can
+write the baseline: it needs a terminal and a typed `yes`, and there is no MCP tool for it.
+
 ## Check rules
 
 | Rule | Level | Fails when |
@@ -239,6 +264,7 @@ leafwright init [dir] [--overleaf ID]
 leafwright ref add <arxiv id|doi|url|title>... [--key KEY] [--pdf FILE [--title T --authors 'A; B' --year Y --venue V]]
 leafwright ref list | remove <key> | sync [--force] [--refresh]
 leafwright ref code <key> [--repo URL] [--candidates] [--update] [--max-mb N]
+leafwright ref import [file.bib ...] [--dry-run] [--no-retry] [--json]
 leafwright ref search <query> [--source openalex|arxiv|semanticscholar]
 leafwright ref find <text> [--key KEY] [--code] | page <key> <n|Sn> [--image] [--region R]
 leafwright claim add <id> --key K --page N|SN --quote Q [--text T] [--force]
@@ -248,8 +274,8 @@ leafwright claim list
 leafwright run [--name NAME] [-q] [--timeout S] -- <command>
 leafwright results [--all] [--json]
 leafwright build [--json]
-leafwright check [--json]
-leafwright sync setup [--overleaf ID] | start | stop | status [--json]
+leafwright check [--json] [--all] | --baseline
+leafwright sync setup [--overleaf ID] | login | start | stop | status [--json]
 leafwright sync comments [--resolved] [--json]
 leafwright mcp                     # MCP server on stdio
 ```

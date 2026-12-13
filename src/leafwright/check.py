@@ -101,6 +101,10 @@ def verify_quote(store: RefStore, key: str, page, quote: str) -> QuoteVerdict:
     if quote_length(quote) < MIN_QUOTE_CHARS:
         return QuoteVerdict(False, 0.0, problem=f"quote is too short to prove anything "
                             f"(need {MIN_QUOTE_CHARS}+ characters, ignoring spaces)")
+    if store.is_bib_only(key):
+        return QuoteVerdict(False, 0.0, problem=(
+            f"{key} came from the authors' .bib without a PDF, so a quote from it can't be checked: "
+            f"get the paper and `leafwright ref add {key} --pdf <file>`"))
     pages = store.pages(key)
     if page not in pages:
         return QuoteVerdict(False, 0.0, problem=f"{key} has {describe_pages(pages)}, not page {page}")
@@ -126,7 +130,7 @@ def check_cites(project: Project, store: RefStore, cites) -> list[Finding]:
             out.append(Finding("cite-resolves", ERROR, f"\\cite key `{c.value}` is not in refs/refs.txt",
                                _rel(project, c.file), c.line,
                                "leafwright ref add <arxiv id or url> (or fix the key)"))
-        elif not store.pdf_path(c.value).exists():
+        elif not store.pdf_path(c.value).exists() and not store.is_bib_only(c.value):
             out.append(Finding("cite-resolves", ERROR, f"`{c.value}` is listed but its PDF is missing",
                                _rel(project, c.file), c.line, "leafwright ref sync"))
     return out
@@ -351,6 +355,10 @@ def check_sentences(project: Project, claims: list[Claim], sources) -> list[Find
     except LeafwrightError:
         return []  # reported by check_results
     by_id = {c.id: c for c in claims}
+    from .refs import load_aliases
+
+    aliases = load_aliases(project.refs_dir)
+    canon = lambda k: aliases.get(k, k)  # noqa: E731  (\cite{em:86} is the source stored as em-86)
     out: list[Finding] = []
     for src in sources:
         spans = claim_spans(src)
@@ -373,7 +381,7 @@ def check_sentences(project: Project, claims: list[Claim], sources) -> list[Find
                             "if it isn't from a source, end the line with `% leafwright: literal`"))
             cites = cites_in(span.code)
             for c in source_claims:
-                pages = [p for k, p in cites if k == c.source.key]
+                pages = [p for k, p in cites if canon(k) == canon(c.source.key)]
                 if c.source.is_code:
                     if not pages:
                         out.append(Finding("cite-matches-claim", ERROR,

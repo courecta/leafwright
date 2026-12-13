@@ -76,6 +76,29 @@ def paper_tree(main: Path, paper_dir: Path) -> list[Path]:
     return sorted(paper_dir / p.relative_to(root) for p in seen)
 
 
+_BIBLIOGRAPHY_RE = re.compile(r"\\(?:bibliography|addbibresource|addglobalbib)\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
+
+
+def bib_files(files: list[Path], main_dir: Path) -> tuple[list[Path], list[str]]:
+    """The .bib files the paper uses (\\bibliography, \\addbibresource), and names that
+    don't exist on disk."""
+    found: list[Path] = []
+    missing: list[str] = []
+    for f in files:
+        code = _blank_comments(f.read_text(encoding="utf-8", errors="replace"))
+        for m in _BIBLIOGRAPHY_RE.finditer(code):
+            for name in (n.strip() for n in m.group(1).split(",")):
+                if not name:
+                    continue
+                cands = [base / (name if name.endswith(".bib") else name + ".bib") for base in (main_dir, f.parent)]
+                hit = next((c for c in cands if c.is_file()), None)
+                if hit and hit.resolve() not in [p.resolve() for p in found]:
+                    found.append(hit)
+                elif not hit and name not in missing:
+                    missing.append(name)
+    return found, missing
+
+
 def _line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 

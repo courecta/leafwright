@@ -132,9 +132,37 @@ def ref_list(project: Project) -> list[dict]:
             "supplement": project.rel(supp) if supp.exists() else (meta.get("supplement") or {}).get("status"),
             "pages_txt": store.pages_path(ref.key).exists(),
             **({"withdrawn": meta["withdrawn"]} if meta.get("withdrawn") else {}),
+            **({"bib_only": True} if store.is_bib_only(ref.key) else {}),
+            **({"aliases": al} if (al := sorted(a for a, k in store.aliases().items() if k == ref.key)) else {}),
             **({"code": project.rel(code.path(ref.key))} if code.path(ref.key).is_dir() else {}),
         })
     return rows
+
+
+def ref_import(project: Project, bib: list[str] | None = None, dry_run: bool = False, retry: bool = True,
+               progress=None) -> dict:
+    """Import the authors' .bib files (default: those the main paper uses) into refs/."""
+    from .bibimport import import_bib
+    from .latex import bib_files, paper_tree
+
+    notes = []
+    if bib:
+        paths = [(project.root / b) if not Path(b).is_absolute() else Path(b) for b in bib]
+        paths = [p if p.exists() else project.paper_dir / b for p, b in zip(paths, bib)]
+    else:
+        main = project.require_main()
+        paths, missing = bib_files(paper_tree(main, project.paper_dir), main.parent)
+        if missing:
+            notes.append(f"not found, skipped: {', '.join(missing)}")
+        if not paths:
+            raise LeafwrightError(f"{project.rel(main)} uses no .bib file that exists; pass the file to import")
+    store = RefStore(project)
+    rows = import_bib(store, paths, dry_run=dry_run, retry=retry, progress=progress)
+    counts: dict[str, int] = {}
+    for r in rows:
+        counts[r.status] = counts.get(r.status, 0) + 1
+    return {"files": [project.rel(p) for p in paths], "dry_run": dry_run, "counts": counts,
+            "notes": notes, "entries": [r.to_dict() for r in rows]}
 
 
 def ref_remove(project: Project, ref: str, keep_files: bool = False) -> dict:
@@ -408,8 +436,23 @@ def review_comments(project: Project, include_resolved: bool = False) -> list[di
     return sync.comments(project, include_resolved=include_resolved)
 
 
-def check(project: Project) -> dict:
+def check(project: Project, all: bool = False) -> dict:
+    """all: also report findings recorded in notes/baseline.yaml (already in the paper
+    when it was adopted)."""
+    from . import baseline
+
     findings = run_checks(project)
+    hidden = 0
+    if not all:
+        findings, hidden = baseline.apply(project, findings)
     errors = sum(f.level == ERROR for f in findings)
     return {"ok": errors == 0, "errors": errors, "warnings": len(findings) - errors,
-            "findings": [f.to_dict() for f in findings]}
+            "baselined": hidden, "findings": [f.to_dict() for f in findings]}
+
+
+def check_baseline(project: Project) -> dict:
+    """Record the paper's current findings as already there (people only: not an MCP tool)."""
+    from . import baseline
+
+    n = baseline.write(project, run_checks(project))
+    return {"recorded": n, "file": project.rel(baseline.path(project))}

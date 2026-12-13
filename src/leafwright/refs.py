@@ -25,6 +25,25 @@ from .sources.openalex import normalize_title
 log = logging.getLogger("leafwright")
 
 REFS_TXT = "refs.txt"
+# Other names for sources, `alias,key`: the authors' own bib keys (`em:86`) for papers
+# stored under a file-safe or existing key. A \cite of an alias counts as the source.
+ALIASES_TXT = "aliases.txt"
+_ALIAS_RE = __import__("re").compile(r"^[^\s,{}%#\\]+$")
+
+
+def load_aliases(refs_dir: Path) -> dict[str, str]:
+    path = refs_dir / ALIASES_TXT
+    if not path.exists():
+        return {}
+    out = {}
+    with path.open("r", encoding="utf-8", newline="") as f:
+        for n, row in enumerate(csv.reader(f), start=1):
+            if not row or all(not c.strip() for c in row) or row[0].lstrip().startswith("#"):
+                continue
+            if len(row) != 2 or not all(c.strip() for c in row):
+                raise LeafwrightError(f"{path}:{n}: expected `alias,key`")
+            out[row[0].strip()] = row[1].strip()
+    return out
 
 
 @dataclass(frozen=True)
@@ -130,20 +149,41 @@ class RefStore:
     def list_path(self) -> Path:
         return self.dir / REFS_TXT
 
+    def aliases(self) -> dict[str, str]:
+        return load_aliases(self.dir)
+
+    def canonical(self, key: str) -> str:
+        """The key a source is stored under, for an alias; else key itself."""
+        return self.aliases().get(key, key)
+
+    def add_alias(self, alias: str, key: str) -> None:
+        if not _ALIAS_RE.match(alias):
+            raise LeafwrightError(f"{alias!r} can't be a cite key")
+        current = self.aliases()
+        if current.get(alias) == key:
+            return
+        if alias in current or alias in {r.key for r in self.refs()}:
+            raise LeafwrightError(f"`{alias}` already names another source")
+        _append_row(self.dir / ALIASES_TXT, Ref(key=alias, url=key))
+
     def pdf_path(self, key: str) -> Path:
-        return self.dir / f"{key}.pdf"
+        return self.dir / f"{self.canonical(key)}.pdf"
 
     def pages_path(self, key: str) -> Path:
-        return self.dir / f"{key}.pages.txt"
+        return self.dir / f"{self.canonical(key)}.pages.txt"
 
     def meta_path(self, key: str) -> Path:
-        return self.dir / f"{key}.meta.json"
+        return self.dir / f"{self.canonical(key)}.meta.json"
 
     def supp_pdf_path(self, key: str) -> Path:
-        return self.dir / f"{key}.supp.pdf"
+        return self.dir / f"{self.canonical(key)}.supp.pdf"
 
     def supp_pages_path(self, key: str) -> Path:
-        return self.dir / f"{key}.supp.pages.txt"
+        return self.dir / f"{self.canonical(key)}.supp.pages.txt"
+
+    def is_bib_only(self, key: str) -> bool:
+        """Imported from the authors' .bib with no PDF yet: citable, but no claims."""
+        return (self.meta(key) or {}).get("source") == "bib" and not self.pdf_path(key).exists()
 
     def pdf_for(self, key: str, page: Page) -> Path:
         """The PDF a page label lives in: 7 -> <key>.pdf, "S3" -> <key>.supp.pdf."""
@@ -155,11 +195,13 @@ class RefStore:
         return load_refs(self.list_path)
 
     def keys(self) -> set[str]:
-        return {r.key for r in self.refs()}
+        """Every key a \\cite may use: stored keys and their aliases."""
+        return {r.key for r in self.refs()} | set(self.aliases())
 
     def find(self, ref: str) -> Ref | None:
         """Match by key; by arXiv id ignoring version; by DOI or URL; or by exact title."""
         ref = ref.strip()
+        ref = self.aliases().get(ref, ref)
         wanted = parse_arxiv_id(ref)
         fingerprint = _fingerprint(ref)
         title = normalize_title(ref)
@@ -233,6 +275,11 @@ class RefStore:
             if not pdf:
                 raise
             found = self._local_source(ref, manual, e)
+        return self.add_found(ref, found, key=key, pdf=pdf, manual=manual)
+
+    def add_found(self, ref: str, found: Found, key: str | None = None, pdf: Path | None = None,
+                  manual: dict | None = None) -> Result:
+        """Add a source already looked up (add() and `ref import` share this)."""
         if manual:
             found.meta.update(manual)
         meta = found.meta
@@ -318,7 +365,11 @@ class RefStore:
         pdf = self.pdf_path(ref.key)
         old = self.meta(ref.key) or {}
 
-        local = old.get("source") == "local" or (found is not None and found.meta.get("source") == "local")
+        if old.get("source") == "bib" and found is None and not pdf.exists():
+            # From the authors' .bib, no PDF yet: nothing to fetch until one is given.
+            result.status = "bib-only"
+            return result
+        local = old.get("source") in ("local", "bib") or (found is not None and found.meta.get("source") == "local")
         if local and found is None:
             # Nothing to look up: the PDF came from the user.
             if not pdf.exists():
@@ -391,6 +442,9 @@ class RefStore:
         if not found:
             raise LeafwrightError(f"no source matches {ref!r}")
         _remove_row(self.list_path, found.key)
+        for alias, key in self.aliases().items():
+            if key == found.key:
+                _remove_row(self.dir / ALIASES_TXT, alias)
         if not keep_files:
             for p in self._files(found.key):
                 p.unlink(missing_ok=True)

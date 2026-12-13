@@ -110,6 +110,14 @@ def create_server(root: str | Path | None = None):
         candidates: just list them. update: move the pin to the latest commit."""
         return api.ref_code(project(), key, repo=repo or None, update=update, candidates=candidates)
 
+    @tool(ToolAnnotations(destructive_hint=False, open_world_hint=True))
+    def ref_import(bib: list[str] | None = None, dry_run: bool = False) -> dict:
+        """Import the authors' own .bib (default: the files the main paper uses) into refs/,
+        keeping their keys. Each entry is looked up and fetched like ref_add; one that
+        can't be fetched is kept bib_only: citable, but claims about it need its PDF.
+        Takes a while for a long bibliography. dry_run: look up only, change nothing."""
+        return api.ref_import(project(), bib or None, dry_run=dry_run)
+
     @tool(read_only)
     def ref_list() -> list[dict]:
         """List the project's sources with their keys and titles."""
@@ -216,10 +224,12 @@ def create_server(root: str | Path | None = None):
         return api.review_comments(project(), include_resolved=include_resolved)
 
     @tool(read_only)
-    def check() -> dict:
+    def check(all: bool = False) -> dict:
         """Check the paper against its evidence: citations, quotes, results, page budget.
-        ok is true when there are no errors; each finding says where and how to fix it."""
-        return api.check(project())
+        ok is true when there are no errors; each finding says where and how to fix it.
+        Findings already in the paper when it was adopted (notes/baseline.yaml) are only
+        counted, as baselined; all: list them too. Only people change the baseline."""
+        return api.check(project(), all=all)
 
     return server
 
