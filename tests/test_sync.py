@@ -17,7 +17,7 @@ FAKE = r'''
 import json, os, sys
 from pathlib import Path
 log = Path(os.environ["FAKE_LOG"]); log.write_text(log.read_text() + " ".join(sys.argv[1:]) + "\n" if log.exists() else " ".join(sys.argv[1:]) + "\n")
-cmd, paper = sys.argv[1], Path(sys.argv[2])
+cmd, paper = sys.argv[1], Path(sys.argv[2]) if len(sys.argv) > 2 else None
 if cmd == "comments":
     print(Path(os.environ["FAKE_COMMENTS"]).read_text())
 elif cmd == "start":
@@ -26,6 +26,8 @@ elif cmd == "stop":
     (paper / ".leafwright-sync" / "daemon.pid").unlink()
 elif cmd == "fail":
     print("[2026-12-03T14:32:39Z] ERROR No stored session for x. Run 'leafwright-sync init' first.", file=sys.stderr); sys.exit(1)
+elif cmd == "expired":
+    print("[t] ERROR Session for x expired and was cleared. Run 'leafwright-sync login' to sign in again.", file=sys.stderr); sys.exit(1)
 elif cmd == "die":
     (paper / ".leafwright-sync" / "daemon.log").write_text("[t] INFO Starting\n[t] ERROR Fatal: No stored credentials.\n")
     print("[t] ERROR Daemon failed to become ready (PID 1). Check the log.", file=sys.stderr); sys.exit(1)
@@ -99,6 +101,12 @@ def test_setup_start_stop_drive_the_daemon(project, fake_daemon):
     assert calls == [f"start {paper} --daemonize", f"stop {paper}"]
 
 
+def test_login_signs_in_again_interactively(project, fake_daemon):
+    link(project)
+    assert api.sync_login(project)["configured"] is True
+    assert (fake_daemon / "calls.log").read_text().splitlines() == ["login"]
+
+
 def test_review_comments(project, fake_daemon):
     link(project)
     (project.paper_dir / "main.tex").write_text("\\section{Intro}\nWe train for 300 epochs.\n")
@@ -119,6 +127,8 @@ def test_daemon_errors_are_reported(project, fake_daemon, monkeypatch):
     link(project)
     with pytest.raises(LeafwrightError, match=r"^leafwright-sync fail failed: No stored session for x\. Run `leafwright sync setup`"):
         sync._run(["fail", str(project.paper_dir)], project)
+    with pytest.raises(LeafwrightError, match=r"Run `leafwright sync login` to sign in again"):
+        sync._run(["expired", str(project.paper_dir)], project)
     with pytest.raises(LeafwrightError, match=r"^leafwright-sync die failed: No stored credentials\.$"):
         sync._run(["die", str(project.paper_dir)], project)
     monkeypatch.setenv("LEAFWRIGHT_SYNC_CMD", "")

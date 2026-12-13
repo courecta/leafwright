@@ -63,7 +63,7 @@ export class ProjectSync {
 
     let identity = await loadStored(server);
     if (!identity) {
-      throw new Error("No stored credentials. Run 'leafwright-sync init' first.");
+      throw new Error("No stored Overleaf session. Run 'leafwright-sync login' first.");
     }
     if (!identity.csrf || identity.csrf === "placeholder") {
       logger.info("Discovering CSRF token...");

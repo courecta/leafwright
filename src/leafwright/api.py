@@ -384,6 +384,12 @@ def sync_setup(project: Project, overleaf_project: str = "") -> dict:
     return sync.setup(project, overleaf_project)
 
 
+def sync_login(project: Project) -> dict:
+    from . import sync
+
+    return sync.login(project)
+
+
 def sync_start(project: Project) -> dict:
     from . import sync
 

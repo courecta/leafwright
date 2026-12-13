@@ -174,13 +174,17 @@ its sync daemon ([sync/](sync/README.md), `leafwright-sync`), which needs Node 2
 
 ```bash
 cd sync && npm ci && npm run build && npm link       # once: puts `leafwright-sync` on PATH
-leafwright sync setup --overleaf <project id>       # once per project: browser sign-in, links paper/
+leafwright sync setup --overleaf <project id>       # once per project: signs in, links paper/
 leafwright sync start                                # background daemon; `sync stop` ends it
 leafwright sync status                               # daemon, per-file state, conflicts, log
 leafwright sync comments                             # open review comments: file, line, thread
 ```
 
-The project id is the last part of the project's Overleaf URL. Generated files
+The project id is the last part of the project's Overleaf URL. Signing in opens a
+browser window; on a machine without one (a headless server), it asks instead for your
+`overleaf_session2` cookie at a hidden prompt: sign in to Overleaf in a browser anywhere
+and copy that cookie's value from the developer tools (Application > Cookies). When the
+session expires, `leafwright sync login` signs in again. Generated files
 (`refs.bib`, `results.tex`) are written into `paper/` and reach Overleaf like any edit.
 Over MCP, agents get `sync_status` and `review_comments` (read-only): they address each
 comment in the files and leave resolving threads to people. When an Overleaf edit and a

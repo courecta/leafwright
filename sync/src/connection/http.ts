@@ -59,7 +59,7 @@ async function runDiscovery(baseUrl: string): Promise<StoredCookie> {
     return stored;
   }
   throw new OverleafAuthError(
-    `No stored cookie for ${new URL(baseUrl).host}. Run 'leafwright-sync init' to authenticate.`
+    `No stored cookie for ${new URL(baseUrl).host}. Run 'leafwright-sync login' to sign in.`
   );
 }
 
@@ -95,7 +95,7 @@ export async function evictAndRediscover(baseUrl: string): Promise<StoredCookie>
   // re-launch a browser login. Surface a clear, actionable error so the
   // caller (or withAuthRetry) can ask the user to re-run `leafwright-sync init`.
   throw new OverleafAuthError(
-    `Session for ${new URL(baseUrl).host} expired and was cleared. Run 'leafwright-sync init' to re-authenticate.`,
+    `Session for ${new URL(baseUrl).host} expired and was cleared. Run 'leafwright-sync login' to sign in again.`,
   );
 }
 

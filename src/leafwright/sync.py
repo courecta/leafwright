@@ -133,7 +133,7 @@ def status(project: Project, log_lines: int = 10) -> dict:
 
 def _run(args: list[str], project: Project, interactive: bool = False, timeout: int = 120) -> str:
     cmd = _require() + args
-    if interactive:  # a browser login may happen: let the user see and answer it
+    if interactive:  # a sign-in may happen (browser, or a hidden prompt): let the user answer it
         code = subprocess.call(cmd, cwd=project.root)
         if code:
             raise LeafwrightError(f"`{' '.join(args[:1])}` failed (exit {code})")
@@ -153,6 +153,7 @@ def _run(args: list[str], project: Project, interactive: bool = False, timeout: 
                 why = _strip_stamp(fatal[-1])
         if "leafwright-sync init" in why:  # in a leafwright project, setup is the way in
             why = why.replace("Run 'leafwright-sync init' first.", "Run `leafwright sync setup` first.")
+        why = why.replace("'leafwright-sync login'", "`leafwright sync login`")
         raise LeafwrightError(f"leafwright-sync {args[0]} failed: {why}")
     return p.stdout
 
@@ -165,6 +166,13 @@ def setup(project: Project, overleaf_project: str = "") -> dict:
                               "leafwright.toml (it's the id in the project's URL)")
     project.paper_dir.mkdir(parents=True, exist_ok=True)
     _run(["init", str(project.paper_dir), pid], project, interactive=True)
+    return status(project)
+
+
+def login(project: Project) -> dict:
+    """Sign in to Overleaf again, replacing the stored session (after it expired). On a
+    machine without a browser, the user pastes the session cookie at a hidden prompt."""
+    _run(["login"], project, interactive=True)
     return status(project)
 
 

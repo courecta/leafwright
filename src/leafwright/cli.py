@@ -233,7 +233,8 @@ def cmd_sync(args) -> int:
             + "\n".join(f"    {m['author']}: {m['content']}" for m in c["messages"]) for c in cs) or "No open comments."
         _out(cs, args.json, text)
         return 0
-    r = {"status": api.sync_status, "start": api.sync_start, "stop": api.sync_stop}.get(action)
+    r = {"status": api.sync_status, "start": api.sync_start, "stop": api.sync_stop,
+         "login": api.sync_login}.get(action)
     r = r(project) if r else api.sync_setup(project, args.overleaf or "")
     _out(r, args.json, _sync_text(r))
     return 0
@@ -370,11 +371,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync = sub.add_parser("sync", help="keep paper/ in sync with Overleaf").add_subparsers(
         dest="sync_command", required=True)
-    sp = sync.add_parser("setup", parents=[common], help="link paper/ to an Overleaf project (browser sign-in once)")
+    sp = sync.add_parser("setup", parents=[common], help="link paper/ to an Overleaf project (signs in once)")
     sp.add_argument("--overleaf", help="Overleaf project id (default: [overleaf] project_id in leafwright.toml)")
     json_flag(sp)
     sp.set_defaults(func=cmd_sync)
-    for name, help_text in (("start", "start the sync daemon in the background"), ("stop", "stop the sync daemon"),
+    for name, help_text in (("login", "sign in to Overleaf again (no browser here: paste the session cookie)"),
+                            ("start", "start the sync daemon in the background"), ("stop", "stop the sync daemon"),
                             ("status", "daemon, per-file sync state, conflicts, recent log")):
         sp = sync.add_parser(name, parents=[common], help=help_text)
         json_flag(sp)

@@ -8,6 +8,7 @@ import path from "node:path";
 import { logger } from "../logger.js";
 import { CdpClient } from "./cdp.js";
 import { findChrome } from "./chromeFinder.js";
+import { pasteCookie, shouldPaste } from "./pasteLogin.js";
 import { configDir, getBrowserPath, isInsecure } from "../config.js";
 
 interface Cookie {
@@ -104,6 +105,16 @@ async function waitForDashboard(
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`Login did not complete within ${Math.round(timeoutMs / 1000)}s`);
+}
+
+/**
+ * Sign in to Overleaf and return a Cookie header: through a browser window when
+ * this machine can open one, otherwise by pasting the session cookie (see pasteLogin).
+ */
+export async function signIn(baseUrl: string): Promise<string> {
+  if (await shouldPaste()) return pasteCookie(baseUrl);
+  console.log("  Opening your browser to sign in...");
+  return captureCookie(baseUrl);
 }
 
 export async function captureCookie(baseUrl: string, timeoutMs = 5 * 60_000): Promise<string> {

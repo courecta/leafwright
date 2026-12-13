@@ -9,7 +9,7 @@ import { logger } from "../logger.js";
 import { startDaemon, daemonize, stop as stopDaemon, status as daemonStatus, tailLog, type DaemonConfig } from "../daemon/index.js";
 import { loadStored } from "../connection/cookieStore.js";
 import { ensureSocketForProject, joinDoc, leaveDoc, disconnectActive, decodePackedUtf8 } from "../connection/socket.js";
-import { captureCookie } from "../connection/browserLogin.js";
+import { signIn } from "../connection/browserLogin.js";
 import { discoverAndSaveCsrf, listProjects, getAccountEmail, olGet, asJson } from "../connection/http.js";
 import { flattenTree } from "../connection/projectTypes.js";
 import { buildComments, parseThreads, type ReviewComment } from "../review/comments.js";
@@ -60,6 +60,28 @@ function ask(question: string): Promise<string> {
   });
 }
 
+/** Sign in (browser window, or a pasted cookie on a headless machine) and store the session. */
+async function freshSession(server: string) {
+  const cookie = await signIn(server);
+  try {
+    return await discoverAndSaveCsrf(server, cookie);
+  } catch (err) {
+    if (err instanceof OverleafAuthError) {
+      throw new Error("Overleaf didn't accept that session (expired, or copied incompletely). Sign in and copy it again.");
+    }
+    throw err;
+  }
+}
+
+/** `leafwright-sync login`: sign in again, replacing any stored session (e.g. after it expired). */
+async function cmdLogin(): Promise<void> {
+  const server = getServerUrl();
+  console.log(`leafwright-sync login: ${server}`);
+  const identity = await freshSession(server);
+  const email = await getAccountEmail(server, identity).catch(() => "");
+  console.log(`  Signed in${email ? ` as ${email}` : ""}. Restart running syncs to use it.`);
+}
+
 async function cmdInit(localDir: string, explicitProjectId?: string): Promise<void> {
   const dir = resolve(localDir);
   const configPath = join(dir, CONFIG_DIR, CONFIG_FILE);
@@ -76,10 +98,9 @@ async function cmdInit(localDir: string, explicitProjectId?: string): Promise<vo
   // 1) Ensure a valid session (browser login if none stored).
   let identity = await loadStored(server);
   if (!identity) {
-    console.log("  No stored session — opening your browser to sign in...");
-    const cookie = await captureCookie(server);
-    identity = await discoverAndSaveCsrf(server, cookie);
-    console.log("  Session captured.");
+    console.log("  No stored Overleaf session.");
+    identity = await freshSession(server);
+    console.log("  Signed in.");
   } else if (!identity.csrf || identity.csrf === "placeholder") {
     identity = await discoverAndSaveCsrf(server, identity.cookie);
   }
@@ -92,10 +113,9 @@ async function cmdInit(localDir: string, explicitProjectId?: string): Promise<vo
       projects = await listProjects(server, identity);
     } catch (err) {
       if (err instanceof OverleafAuthError) {
-        console.log("  Stored session expired — opening your browser to sign in again...");
-        const cookie = await captureCookie(server);
-        identity = await discoverAndSaveCsrf(server, cookie);
-        console.log("  Session refreshed.");
+        console.log("  Stored session expired: sign in again.");
+        identity = await freshSession(server);
+        console.log("  Signed in.");
         projects = await listProjects(server, identity);
       } else throw err;
     }
@@ -164,10 +184,9 @@ async function cmdClone(projectQuery?: string, explicitDir?: string): Promise<vo
   // Ensure auth (browser login if needed).
   let identity = await loadStored(server);
   if (!identity) {
-    console.log("  No stored session — opening your browser to sign in...");
-    const cookie = await captureCookie(server);
-    identity = await discoverAndSaveCsrf(server, cookie);
-    console.log("  Session captured.");
+    console.log("  No stored Overleaf session.");
+    identity = await freshSession(server);
+    console.log("  Signed in.");
   } else if (!identity.csrf || identity.csrf === "placeholder") {
     identity = await discoverAndSaveCsrf(server, identity.cookie);
   }
@@ -178,10 +197,9 @@ async function cmdClone(projectQuery?: string, explicitDir?: string): Promise<vo
     projects = await listProjects(server, identity);
   } catch (err) {
     if (err instanceof OverleafAuthError) {
-      console.log("  Stored session expired — opening your browser to sign in again...");
-      const cookie = await captureCookie(server);
-      identity = await discoverAndSaveCsrf(server, cookie);
-      console.log("  Session refreshed.");
+      console.log("  Stored session expired: sign in again.");
+      identity = await freshSession(server);
+      console.log("  Signed in.");
       projects = await listProjects(server, identity);
     } else throw err;
   }
@@ -316,7 +334,7 @@ async function cmdDoctor(localDir: string): Promise<void> {
 
   const identity = await loadStored(server);
   if (!identity) {
-    console.log(`  Auth: FAIL - no stored session for ${server}. Run 'leafwright-sync init'.`);
+    console.log(`  Auth: FAIL - no stored session for ${server}. Run 'leafwright-sync login'.`);
     process.exit(1);
   }
   console.log("  Auth: OK (stored session)");
@@ -350,7 +368,7 @@ async function cmdComments(localDir: string, asJsonOut: boolean, includeResolved
   const server = config.server || getServerUrl();
   const identity = await loadStored(server);
   if (!identity) {
-    logger.error(`No stored session for ${server}. Run 'leafwright-sync init' first.`);
+    logger.error(`No stored session for ${server}. Run 'leafwright-sync login' first.`);
     process.exit(1);
   }
   let comments: ReviewComment[];
@@ -409,6 +427,9 @@ async function main(): Promise<void> {
   switch (command) {
     case "init":
       await cmdInit(dir, args[1]);
+      break;
+    case "login":
+      await cmdLogin();
       break;
     case "clone": {
       // `leafwright-sync clone [project] [dir]` — project can be name or id; dir optional.
@@ -472,6 +493,7 @@ async function main(): Promise<void> {
 
 Usage:
   leafwright-sync init <local-dir>         Initialize a directory for syncing
+  leafwright-sync login                    Sign in again (no browser here: paste the session cookie)
   leafwright-sync clone [project] [dir]    Clone a project into ~/overleaf-<user>/<name> (per-project, no bulk)
     --dir <path>                   Override target directory
   leafwright-sync start [--daemonize] [--all]  Start the daemon (no dir = all registered projects)

@@ -42,7 +42,7 @@ A background process that watches a local directory of `.tex`/`.bib`/asset files
 ## Requirements
 
 - **Node.js ≥ 20**
-- **A Chromium-based browser** (used once, at `init`, to sign in and capture your session cookie)
+- **A Chromium-based browser** (used once, at `init`, to sign in and capture your session cookie). Without one (a headless server, or `OL_LOGIN=paste`), `init` and `login` ask for the `overleaf_session2` cookie at a hidden prompt instead: copy its value from a browser where you're signed in to Overleaf (developer tools > Application > Cookies)
 - An Overleaf account with a project you want to sync
 
 ## Quick Start
@@ -77,6 +77,7 @@ Stop it with `leafwright-sync stop`. Full command reference in [CLI](#cli); a de
 
 ```
 leafwright-sync init [<local-dir>] [<project-id>]   # write .leafwright-sync/config.json (browser login on first run)
+leafwright-sync login                               # sign in again, e.g. after the session expired
 leafwright-sync start [--daemonize]                 # run in foreground, or as a background daemon
 leafwright-sync stop                                # stop a background daemon (SIGTERM, graceful)
 leafwright-sync status                              # daemon PID + per-file sync state + recent log
@@ -162,6 +163,7 @@ Your **session cookie** (and CSRF token) live in `~/.config/leafwright-sync/cook
 | Variable | Default | Purpose |
 |---|---|---|
 | `OL_BASE_URL` | `https://www.overleaf.com` | Override for self-hosted CE |
+| `OL_LOGIN` | auto | `paste` to sign in by pasting the session cookie, `browser` to always open a browser; by default a browser when one can open, else paste |
 | `OL_BROWSER` | auto-detected | Path to the Chromium binary used for login |
 | `OL_CHROME_PROFILE` | `~/.config/leafwright-sync/chrome-profile` | Chrome user-data dir for the login window |
 | `OL_INSECURE` | — | Set to `1` to ignore certificate errors (self-signed CE) |
