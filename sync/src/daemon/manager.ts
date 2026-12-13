@@ -11,7 +11,10 @@ import { fileURLToPath } from "node:url";
 import { CONFIG_DIR } from "../config.js";
 import { logger } from "../logger.js";
 
-const READY_TIMEOUT_MS = 20_000;
+// Startup can take minutes on a first sync (every doc and figure downloads), so the
+// wait ends after this long without new log output, not after a fixed time.
+const READY_IDLE_MS = 30_000;
+const READY_MAX_MS = 10 * 60_000;
 
 export function pidFile(dir: string): string {
   return resolve(dir, CONFIG_DIR, "daemon.pid");
@@ -73,28 +76,34 @@ export async function daemonize(dir: string): Promise<{ pid: number; ok: boolean
   const pid = child.pid;
   writeFileSync(pidFile(dir), String(pid), "utf-8");
 
-  // Poll the log for the "Daemon running" ready line. Only scan bytes
-  // written AFTER we spawned — historical "Fatal"/"failed" lines from a prior run must not permanently break readiness.
-  const deadline = Date.now() + READY_TIMEOUT_MS;
+  // Poll the log for the "Daemon running" ready line. Only scan bytes written
+  // AFTER we spawned: a "Fatal" line from a prior run must not break readiness.
+  // Only "Fatal:" (the process is exiting) fails: a warning such as one failed
+  // download doesn't stop the daemon.
+  const start = Date.now();
+  let idleUntil = start + READY_IDLE_MS;
   let startOffset = 0;
   try {
     startOffset = statSync(logFile(dir)).size;
   } catch {
     /* log not yet written */
   }
+  let lastSize = startOffset;
   let ok = false;
-  while (Date.now() < deadline) {
+  while (Date.now() < idleUntil && Date.now() < start + READY_MAX_MS) {
     if (!isAlive(pid)) break;
     try {
       const size = statSync(logFile(dir)).size;
-      const log = readFileSync(logFile(dir), "utf-8");
-      if (log.slice(startOffset).includes("Daemon running")) {
+      if (size > lastSize) {
+        lastSize = size;
+        idleUntil = Date.now() + READY_IDLE_MS; // still working: keep waiting
+      }
+      const fresh = readFileSync(logFile(dir), "utf-8").slice(startOffset);
+      if (fresh.includes("Daemon running")) {
         ok = true;
         break;
       }
-      if (log.slice(startOffset).includes("Fatal") || log.slice(startOffset).includes("failed")) {
-        break;
-      }
+      if (fresh.includes("Fatal:")) break;
     } catch {
       /* log not yet written */
     }

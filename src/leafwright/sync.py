@@ -184,7 +184,7 @@ def _configured(project: Project) -> None:
 def start(project: Project) -> dict:
     _configured(project)
     if not status(project)["running"]:
-        _run(["start", str(project.paper_dir), "--daemonize"], project, timeout=180)
+        _run(["start", str(project.paper_dir), "--daemonize"], project, timeout=660)  # a first sync downloads everything
     return status(project)
 
 
