@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from . import LeafwrightError
+from .fsutil import atomic_write
 from .project import Project
 
 STATE_DIR = ".leafwright-sync"
@@ -166,7 +167,22 @@ def setup(project: Project, overleaf_project: str = "") -> dict:
                               "leafwright.toml (it's the id in the project's URL)")
     project.paper_dir.mkdir(parents=True, exist_ok=True)
     _run(["init", str(project.paper_dir), pid], project, interactive=True)
+    keep_bib_local(project)
     return status(project)
+
+
+def keep_bib_local(project: Project) -> bool:
+    """List the generated bibliography in paper/.overleafignore, so the daemon never
+    creates it in Overleaf: the authors copy what they cite into the paper's own .bib.
+    Returns whether the file changed."""
+    ignore = project.paper_dir / ".overleafignore"
+    name = project.bib_path.relative_to(project.paper_dir).as_posix()
+    lines = ignore.read_text(encoding="utf-8").splitlines() if ignore.exists() else []
+    if f"/{name}" in lines or name in lines:
+        return False
+    lines += ["", "# leafwright's generated bibliography stays local", f"/{name}"]
+    atomic_write(ignore, "\n".join(lines).lstrip("\n") + "\n")
+    return True
 
 
 def login(project: Project) -> dict:

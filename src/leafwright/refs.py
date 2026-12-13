@@ -1,5 +1,5 @@
 """refs/: the project's sources. refs.txt is the source of truth; PDFs, page text,
-metadata and paper/refs.bib are all derived from it."""
+metadata and paper/agent.bib are all derived from it."""
 
 from __future__ import annotations
 
@@ -400,7 +400,7 @@ class RefStore:
     # -- bibliography ---------------------------------------------------------
 
     def render_bib(self) -> str:
-        """paper/refs.bib as refs.txt and the metadata say it should be."""
+        """paper/agent.bib as refs.txt and the metadata say it should be."""
         entries = []
         for ref in self.refs():
             meta = self.meta(ref.key)

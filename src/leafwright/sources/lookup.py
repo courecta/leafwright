@@ -63,7 +63,7 @@ def from_arxiv(arxiv_id: str, client: HttpClient, arxiv_http: Http) -> Found:
         found.notes.append(f"WITHDRAWN: arXiv {am.arxiv_id} was withdrawn in {latest.version} (\"{reason}\"); "
                            f"{am.version} was added, marked withdrawn. Don't rely on it as a source.")
     # The PDF stays the arXiv one (page numbers are stable across sync); the published
-    # version supplies the venue for refs.bib and, often, the supplementary material.
+    # version supplies the venue for agent.bib and, often, the supplementary material.
     work = openalex.by_arxiv(client, am.arxiv_id)
     if work and work.get("type") != "preprint" and work.get("venue_type") in {"conference", "journal"}:
         meta.update(venue=work["venue"], venue_year=work["year"], type=work["type"],

@@ -43,7 +43,7 @@ def build_dir(project: Project) -> Path:
 
 
 def output_pdf(project: Project) -> Path:
-    return build_dir(project) / (project.main_tex.stem + ".pdf")
+    return build_dir(project) / (project.require_main().stem + ".pdf")
 
 
 def page_limit(project: Project) -> int:
@@ -73,9 +73,9 @@ def compiler_command(project: Project) -> list[str]:
     out = f"-outdir={build_dir(project)}"
     if shutil.which("latexmk"):
         return ["latexmk", "-pdf", "-interaction=nonstopmode", "-halt-on-error",
-                "-file-line-error", out, project.main_tex.name]
+                "-file-line-error", out, project.require_main().name]
     if shutil.which("tectonic"):
-        return ["tectonic", "--keep-logs", "--outdir", str(build_dir(project)), project.main_tex.name]
+        return ["tectonic", "--keep-logs", "--outdir", str(build_dir(project)), project.require_main().name]
     raise LeafwrightError("no LaTeX compiler found: install latexmk (TeX Live) or tectonic, "
                          "or compile in Overleaf")
 
@@ -93,13 +93,13 @@ def _log_warnings(log_text: str) -> list[str]:
 
 
 def build(project: Project, run=subprocess.run) -> BuildResult:
-    if not project.main_tex.exists():
-        raise LeafwrightError(f"{project.rel(project.main_tex)} does not exist")
+    main = project.require_main()
     build_dir(project).mkdir(exist_ok=True)
     cmd = compiler_command(project)
-    proc = run(cmd, cwd=project.paper_dir, capture_output=True, text=True, errors="replace")
+    # From the main file's folder, as Overleaf compiles: its \\input paths are relative to it.
+    proc = run(cmd, cwd=main.parent, capture_output=True, text=True, errors="replace")
     pdf = output_pdf(project)
-    log = build_dir(project) / (project.main_tex.stem + ".log")
+    log = build_dir(project) / (main.stem + ".log")
     log_text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
     tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-25:])
     result = BuildResult(ok=proc.returncode == 0 and pdf.exists(), pdf=pdf if pdf.exists() else None,

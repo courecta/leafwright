@@ -18,12 +18,15 @@ from .latex import (
     code_claims,
     cites_in,
     claim_spans,
+    documents,
     fact_numbers,
     find_value,
     hand_typed_table_numbers,
     load_sources,
+    paper_tree,
     result_refs,
     scan,
+    tex_files,
     unclaimed_cited_facts,
 )
 from .pages import (
@@ -187,7 +190,7 @@ def check_bib(project: Project, store: RefStore) -> list[Finding]:
     out = []
     for ref in store.refs():
         if store.meta(ref.key) is None:
-            out.append(Finding("bib-generated", ERROR, f"`{ref.key}` has no metadata, so it is missing from refs.bib",
+            out.append(Finding("bib-generated", ERROR, f"`{ref.key}` has no metadata, so it is missing from agent.bib",
                                _rel(project, store.list_path), fix="leafwright ref sync"))
     bib = project.bib_path
     current = bib.read_text(encoding="utf-8") if bib.exists() else None
@@ -426,7 +429,10 @@ def check_pages(project: Project) -> list[Finding]:
         return [Finding("page-budget", ERROR, str(e), CONFIG_NAME)]
     if not limit:
         return []
-    pdf = output_pdf(project)
+    try:
+        pdf = output_pdf(project)
+    except LeafwrightError:
+        return []  # no main file yet: paper-main says so
     if not pdf.exists():
         return [Finding("page-budget", WARNING, f"page limit is {limit}, but the paper hasn't been built",
                         fix="leafwright build")]
@@ -465,14 +471,37 @@ def check_sync(project: Project) -> list[Finding]:
     return out
 
 
+def paper_scope(project: Project) -> tuple[list[Path], list[Finding]]:
+    """The .tex files that make up the paper: the main file and what it brings in. When
+    the main file is unknown (several documents in paper/), every .tex file, with a
+    warning to ask the user which one is the paper."""
+    every = tex_files(project.paper_dir)
+    main = project.main_tex
+    if main is not None and main.is_file():
+        return paper_tree(main, project.paper_dir), []
+    if main is not None:
+        return every, [Finding("paper-main", ERROR, f"{_rel(project, main)} ([paper] main) does not exist; "
+                               "checking every .tex file in paper/", CONFIG_NAME,
+                               fix="ask the user which file is the paper, then set [paper] main")]
+    docs = documents(project.paper_dir)
+    if len(docs) < 2:
+        return every, []
+    names = ", ".join(str(d.relative_to(project.paper_dir)) for d in docs[:6]) + (", ..." if len(docs) > 6 else "")
+    return every, [Finding("paper-main", WARNING,
+                           f"paper/ holds {len(docs)} documents ({names}); checking all of them. Ask the user "
+                           "which one is the paper you're working on (one file, or split into \\input files)",
+                           CONFIG_NAME, fix='set [paper] main = "<that file>.tex" in leafwright.toml')]
+
+
 def run_checks(project: Project, store: RefStore | None = None) -> list[Finding]:
     store = store or RefStore(project)
     generated = {results_tex_path(project)}
-    sources = load_sources(project.paper_dir, exclude=generated)
-    cites, markers = scan(project.paper_dir, exclude=generated)
+    files, scope_findings = paper_scope(project)
+    sources = load_sources(files, exclude=generated)
+    cites, markers = scan(files, exclude=generated)
     in_code = code_claims(project.root / "code")
     code_markers = [Located(i, cc.file, cc.line) for cc in in_code for i in cc.ids]
-    findings: list[Finding] = []
+    findings: list[Finding] = list(scope_findings)
     findings += check_cites(project, store, cites)
     try:
         claims = load_claims(project.claims_path)

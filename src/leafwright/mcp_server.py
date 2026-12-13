@@ -38,7 +38,7 @@ Rules:
   numbers aren't in its quotes, and a cited sentence with numbers but no claim.
 - Run every experiment through `run`, logging numbers with leafwright.log_metric in the
   script. In the paper write numbers only as \\result{<run>}{<metric>}; never type them.
-- Never edit generated files: paper/refs.bib, paper/results.tex, results/*/run.json.
+- Never edit generated files: paper/agent.bib, paper/results.tex, results/*/run.json.
 - You are done only when `check` reports no errors. Read each finding's `fix`.
 - If paper/ syncs with Overleaf, review_comments lists co-authors' comments (file, line,
   thread): address each in the files and say what you changed; people resolve threads.
@@ -96,7 +96,7 @@ def create_server(root: str | Path | None = None):
         """Add a source: an arXiv id or URL, a DOI, an OpenReview or proceedings URL
         (NeurIPS, ICML/PMLR, ACL, CVF, JMLR, IJCAI), or an exact title. Downloads the PDF and,
         when published, the supplementary material (pages S1, S2, ...); indexes the pages;
-        updates refs.bib with the published venue. Idempotent. Cite it as \\cite{key}.
+        updates agent.bib with the published venue. Idempotent. Cite it as \\cite{key}.
         pdf: a local PDF of a paper you have but can't download. If no index knows the
         paper, also give title (and authors separated by ';', year, venue)."""
         return api.ref_add(project(), ref, key=key or None, pdf=pdf or None, title=title or None,
@@ -122,7 +122,7 @@ def create_server(root: str | Path | None = None):
 
     @tool()
     def ref_sync(force: bool = False, refresh: bool = False) -> list[dict]:
-        """Fetch any missing PDFs, supplements or page text and regenerate refs.bib.
+        """Fetch any missing PDFs, supplements or page text and regenerate agent.bib.
         refresh: look every paper up again (venue, supplement) without re-downloading it."""
         return api.ref_sync(project(), force=force, refresh=refresh)
 

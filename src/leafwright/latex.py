@@ -29,6 +29,53 @@ def tex_files(paper_dir: Path) -> list[Path]:
     return sorted(p for p in paper_dir.rglob("*.tex") if not any(part.startswith(".") for part in p.parts))
 
 
+_DOCCLASS_RE = re.compile(r"\\documentclass\b")
+# \input{f}, \include{f}, \subfile{f}; \import{dir}{f}, \subimport{dir}{f} (and *from variants)
+_INCLUDE_RE = re.compile(r"\\(?:input|include|subfile)\s*\{([^{}]+)\}")
+_IMPORT_RE = re.compile(r"\\(?:sub)?(?:import|inputfrom|includefrom)\*?\s*\{([^{}]*)\}\s*\{([^{}]+)\}")
+
+
+def documents(paper_dir: Path) -> list[Path]:
+    """The .tex files that are whole documents (have \\documentclass outside comments)."""
+    return [p for p in tex_files(paper_dir)
+            if _DOCCLASS_RE.search(_blank_comments(p.read_text(encoding="utf-8", errors="replace")))]
+
+
+def _resolve_tex(name: str, bases: list[Path], paper_dir: Path) -> Path | None:
+    name = name.strip()
+    if not name:
+        return None
+    for base in bases:
+        cand = (base / name).resolve()
+        for c in (cand, cand.with_name(cand.name + ".tex")):
+            if c.is_file() and c.suffix == ".tex" and c.is_relative_to(paper_dir.resolve()):
+                return c
+    return None
+
+
+def paper_tree(main: Path, paper_dir: Path) -> list[Path]:
+    """main and every .tex file it brings in through \\input, \\include, \\subfile or
+    \\import, recursively: the paper, whether one file or split into sections."""
+    main = main.resolve()
+    seen: list[Path] = []
+    stack = [main]
+    while stack:
+        f = stack.pop()
+        if f in seen or not f.is_file():
+            continue
+        seen.append(f)
+        code = _blank_comments(f.read_text(encoding="utf-8", errors="replace"))
+        for m in _INCLUDE_RE.finditer(code):
+            if hit := _resolve_tex(m.group(1), [main.parent, f.parent], paper_dir):
+                stack.append(hit)
+        for m in _IMPORT_RE.finditer(code):
+            d = m.group(1).strip()
+            if hit := _resolve_tex(m.group(2), [f.parent / d, main.parent / d], paper_dir):
+                stack.append(hit)
+    root = paper_dir.resolve()
+    return sorted(paper_dir / p.relative_to(root) for p in seen)
+
+
 def _line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
@@ -57,9 +104,9 @@ def scan_file(path: Path) -> tuple[list[Located], list[Located]]:
     return cites, claims
 
 
-def scan(paper_dir: Path, exclude: set[Path] = frozenset()) -> tuple[list[Located], list[Located]]:
+def scan(files: list[Path], exclude: set[Path] = frozenset()) -> tuple[list[Located], list[Located]]:
     cites, claims = [], []
-    for f in tex_files(paper_dir):
+    for f in files:
         if f in exclude:
             continue
         c, k = scan_file(f)
@@ -107,9 +154,9 @@ class TexSource:
         return _line_of(self.code, pos)
 
 
-def load_sources(paper_dir: Path, exclude: set[Path] = frozenset()) -> list[TexSource]:
+def load_sources(files: list[Path], exclude: set[Path] = frozenset()) -> list[TexSource]:
     out = []
-    for f in tex_files(paper_dir):
+    for f in files:
         if f in exclude:
             continue
         raw = f.read_text(encoding="utf-8", errors="replace")

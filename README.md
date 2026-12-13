@@ -60,7 +60,7 @@ For agents outside a project, copy `skills/leafwright/` into `~/.claude/skills/`
 
 ```bash
 leafwright init my-paper && cd my-paper
-leafwright ref add 1706.03762                 # PDF, page text, metadata, refs.bib
+leafwright ref add 1706.03762                 # PDF, page text, metadata, agent.bib
 leafwright ref find "warmup_steps"            # -> vaswani2017attention p.7: ...
 leafwright claim add warmup-steps --key vaswani2017attention --page 7 \
     --quote "warmup_steps = 4000" --text "The base model uses 4000 warmup steps."
@@ -110,7 +110,7 @@ through OpenAlex; anything less than an exact match lists candidates instead of 
   `ref sync` on another machine fetches the same PDF and claims keep their pages. Add
   `1706.03762v5` to choose a version.
 - **The venue**: for arXiv papers, OpenAlex finds the published version (NeurIPS, ICML...)
-  and `refs.bib` cites it as `@inproceedings` with the proceedings' own name, keeping the
+  and `agent.bib` cites it as `@inproceedings` with the proceedings' own name, keeping the
   eprint fields. Papers whose published version OpenAlex keeps as a separate record stay
   `@misc`; add them by DOI to cite the venue.
 - **Supplementary material** is fetched when the venue publishes it (NeurIPS, PMLR, CVF,
@@ -143,13 +143,14 @@ through OpenAlex; anything less than an exact match lists candidates instead of 
 
 Upgrading a project from an earlier leafwright: `leafwright ref sync --refresh` looks every
 paper up again for venues and supplements, keeps the PDFs (so claims keep their pages),
-and regenerates `refs.bib`.
+and regenerates `agent.bib`.
 
 ## Layout
 
 ```
 leafwright.toml
-paper/        main.tex, refs.bib and results.tex (both generated: don't edit)
+paper/        the LaTeX ([paper] main names the main file; one file or split into \input files),
+              agent.bib and results.tex (both generated: don't edit)
 refs/         refs.txt (key,url: the source of truth), <key>.pdf, <key>.pages.txt, <key>.meta.json,
               <key>.supp.pdf and <key>.supp.pages.txt when there is supplementary material
 notes/        claims.yaml
@@ -184,8 +185,10 @@ The project id is the last part of the project's Overleaf URL. Signing in opens 
 browser window; on a machine without one (a headless server), it asks instead for your
 `overleaf_session2` cookie at a hidden prompt: sign in to Overleaf in a browser anywhere
 and copy that cookie's value from the developer tools (Application > Cookies). When the
-session expires, `leafwright sync login` signs in again. Generated files
-(`refs.bib`, `results.tex`) are written into `paper/` and reach Overleaf like any edit.
+session expires, `leafwright sync login` signs in again. `agent.bib` (every paper in
+`refs/`) stays local: setup lists it in `paper/.overleafignore`. The paper's own `.bib`
+is the authors'; ask the agent to merge what the paper cites from `agent.bib` into it.
+`results.tex` reaches Overleaf like any edit.
 Over MCP, agents get `sync_status` and `review_comments` (read-only): they address each
 comment in the files and leave resolving threads to people. When an Overleaf edit and a
 local one overlap, the daemon keeps the local file and saves Overleaf's as `<file>.remote`;
@@ -199,7 +202,8 @@ is a normal LaTeX folder.
 | cite-resolves | error | a `\cite` key isn't in `refs.txt`, or its PDF is missing |
 | quote-on-page | error | a claim's quote isn't on its stated page (or is under 12 characters) |
 | quote-nearby | warning | the quote is found, but on a different page; the right page is suggested |
-| bib-generated | error | `paper/refs.bib` differs from what `refs.txt` produces |
+| bib-generated | error | `paper/agent.bib` differs from what `refs.txt` produces |
+| paper-main | error / warning | `[paper] main` names a missing file (error); it's unset and `paper/` holds several documents, so the agent should ask which is the paper (warning) |
 | supp-fetched | warning | a cited paper's supplementary material exists but isn't on disk |
 | claim-marked | error / warning | a `% claim:` id has no entry or ids repeat (error); an entry is never marked (warning) |
 | sentence-matches-claim | error | a claimed sentence states a number that none of its claims' quotes contain |

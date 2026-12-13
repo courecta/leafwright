@@ -76,7 +76,7 @@ def cmd_ref_sync(args) -> int:
         print(f"{r['status']:8} {r['key']}")
         for note in r.get("notes", []):
             print(f"         note: {note}")
-    print("refs.bib regenerated")
+    print("agent.bib regenerated")
     return 1 if any(r["status"] == "error" for r in results) else 0
 
 
@@ -299,7 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("ref")
     sp.add_argument("--keep-files", action="store_true")
     sp.set_defaults(func=cmd_ref_remove)
-    sp = ref.add_parser("sync", parents=[common], help="fetch anything missing; rebuild page text and refs.bib")
+    sp = ref.add_parser("sync", parents=[common], help="fetch anything missing; rebuild page text and agent.bib")
     sp.add_argument("--force", action="store_true", help="re-download and re-extract everything")
     sp.add_argument("--refresh", action="store_true",
                     help="look every paper up again (venue, supplement), keeping its PDF")

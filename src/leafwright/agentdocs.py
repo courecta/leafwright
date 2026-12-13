@@ -60,12 +60,20 @@ tools when you have them; otherwise the same commands exist on the command line.
    t-params`. Write constants as the paper prints them: `60 * 10**4` for 60x10^4,
    `1.28e6` for 1.28 million. If you change code, rerun: results made with older code
    fail `check` (pin a run in leafwright.toml only to keep an old result on purpose).
-4. **Don't edit generated files:** `paper/refs.bib`, `paper/results.tex`, and anything
-   under `results/`. They are rebuilt from `refs/refs.txt` and the runs.
-5. **Done means `check` passes.** Run it after each writing session and fix every error;
+4. **Don't edit generated files:** `paper/agent.bib`, `paper/results.tex`, and anything
+   under `results/`. They are rebuilt from `refs/refs.txt` and the runs. `agent.bib`
+   holds an entry for every paper in `refs/` and stays local (it isn't synced to
+   Overleaf). The paper's own `.bib` belongs to the authors: when they ask, merge the
+   entries the paper cites from `agent.bib` into it, keeping their keys and style.
+5. **Know which file is the paper.** `paper/` may hold one paper or several (venues,
+   rebuttals, a journal version), as one file or split into `\input` sections. leafwright
+   follows `[paper] main` in `leafwright.toml` and the files it brings in. If `check` says
+   `paper-main`, ask the user which file you're working on, and set `main` to it; when
+   they move to another version later, change it.
+6. **Done means `check` passes.** Run it after each writing session and fix every error;
    each finding names the file, line and fix. Fix warnings too, or say why not. If a
    LaTeX compiler is available, `build` the paper and look at the PDF.
-6. **Co-authors review in Overleaf.** When `paper/` syncs with Overleaf (`sync_status`),
+7. **Co-authors review in Overleaf.** When `paper/` syncs with Overleaf (`sync_status`),
    your saved edits reach the shared project within seconds and theirs reach your files.
    To address review, `review_comments` lists each open comment with its file, line,
    the commented text and the thread. Fix each one in the files under the rules above
@@ -106,7 +114,7 @@ Claim those sentences anyway when they state a fact about a paper, and read the 
 
 Pages are pages of the PDF in `refs/`, counted from 1; they may differ from the numbers
 printed on them, and from the published version when the PDF is the arXiv preprint
-(refs.bib still cites the published venue). Some PDFs carry line numbers, which show up
+(agent.bib still cites the published venue). Some PDFs carry line numbers, which show up
 in the page text: leave them out of quotes.
 Quotes may differ from the page in spacing, case and hyphenation, but numbers must match
 exactly. Runs longer than ten minutes should be started from a shell, not the `run` tool.
