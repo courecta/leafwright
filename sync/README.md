@@ -29,6 +29,7 @@ A background process that watches a local directory of `.tex`/`.bib`/asset files
 ## Robustness & verification
 
 - **Concurrency correctness:** the daemon never silently drops an edit. Its OT transform matches the server's same-position tiebreak exactly (verified against overleaf.com: the *incoming* op keeps the position, `transform(incoming, existing, 'left')`), so the optimistic shadow never diverges and the server never rejects our ops. When a version gap is detected it **resyncs** to the authoritative state instead of dropping. Verified by `npm run test:convergence` (asserts **all** local+remote markers survive — content completeness, not just equality) and `npm run test:fuzz` (randomized interleaved local + collaborator edits; asserts convergence AND zero server-side op rejections / forced disconnects).
+- **Stale answers are not trusted:** overleaf.com now and then answers a document request with "version 0, empty" for a document that has content. The daemon asks again, and never overwrites a file with a version older than one it has already seen.
 - **Long-idle zombie mitigation:** a periodic liveness probe (`OL_PROBE_INTERVAL_MS`, default 30 min) re-joins every doc — refreshing the room subscription and verifying the socket is responsive. If a probe `joinDoc` times out, the daemon forces a reconnect.
 
 ## Goals

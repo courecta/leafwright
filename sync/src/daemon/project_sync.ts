@@ -14,6 +14,7 @@ import { discoverAndSaveCsrf } from "../connection/http.js";
 import { ensureSocketForProject, joinDoc, disconnectActive } from "../connection/socket.js";
 import type { FolderEntity } from "../connection/projectTypes.js";
 import type { ShareJsOp } from "../diff/diff_to_op.js";
+import { joinFresh, isBlank } from "../sync_engine/fresh_join.js";
 import { setShadow, removeShadow } from "../sync_engine/shadow.js";
 import { DocSyncEngine } from "../sync_engine/doc_sync.js";
 import { FileWatcher } from "../watcher/watcher.js";
@@ -24,7 +25,7 @@ import { BINARY_GLOBS, downloadFile } from "../binary_sync/assets.js";
 import { SyncContext, type DaemonConfig } from "./context.js";
 import { RemoteTree } from "./remote_tree.js";
 import { LocalChanges } from "./local_changes.js";
-import { StatusWriter, type DocStatus } from "./status_writer.js";
+import { StatusWriter, lastVersions, type DocStatus } from "./status_writer.js";
 
 export type { DaemonConfig } from "./context.js";
 export type { DocStatus } from "./status_writer.js";
@@ -44,6 +45,7 @@ export class ProjectSync {
   private statusTimer: NodeJS.Timeout | null = null;
   private probeTimer: NodeJS.Timeout | null = null;
   private reconnecting = false;
+  private previousVersions = new Map<string, number>();
 
   constructor(config: DaemonConfig) {
     this.ctx = new SyncContext(config);
@@ -85,6 +87,7 @@ export class ProjectSync {
     ctx.rootFolderId = rootFolder._id;
     ctx.buildMirror(rootFolder, "", null);
 
+    this.previousVersions = lastVersions(watch_dir, project_id);
     const docs = this.collectDocs(rootFolder);
     logger.info(`Found ${docs.length} document(s) in project`);
 
@@ -318,10 +321,14 @@ export class ProjectSync {
    * overwrites local-only changes.
    */
   private async joinAndReconcile(docId: string, name: string, localPath: string): Promise<string> {
-    const result = await joinDoc(docId);
+    const version = this.previousVersions.get(docId);
+    const result = await joinFresh(joinDoc, docId, name, version === undefined ? null : { version });
     const serverText = result.docLines.join("\n");
 
-    const rec = reconcileFile(localPath, serverText, result.version, this.ctx.config.watch_dir, this.ctx.rel(localPath));
+    // Never merge a blank answer into the file: against git's copy it reads as "everything
+    // was deleted on Overleaf". Without the merge, a file with content is kept.
+    const watchDir = isBlank(result) ? undefined : this.ctx.config.watch_dir;
+    const rec = reconcileFile(localPath, serverText, result.version, watchDir, this.ctx.rel(localPath));
 
     // Merge-first reconciliation policy (unifies startup, reconnect, and resync):
     // a successful 3-way merge means the local portion survived and must be pushed up

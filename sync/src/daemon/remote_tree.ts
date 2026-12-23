@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync, renameSync, rmSync, rmdirSync, readFileSync, 
 import { logger } from "../logger.js";
 import { joinDoc } from "../connection/socket.js";
 import { setShadow, getShadow, removeShadow } from "../sync_engine/shadow.js";
+import { joinFresh } from "../sync_engine/fresh_join.js";
 import { DocSyncEngine } from "../sync_engine/doc_sync.js";
 import { confirmedOf } from "../sync_engine/state_machine.js";
 import { markSelfWrite, markPathSelfWrite } from "../watcher/self_write.js";
@@ -46,16 +47,17 @@ export class RemoteTree {
     const abs = this.ctx.absLocal(rel);
     mkdirSync(dirname(abs), { recursive: true });
 
-    // Fetch the doc content and register it as a synced engine.
-    const result = await joinDoc(entity._id);
-    const serverText = result.docLines.join("\n");
-
     let existingLocal: string | null = null;
     try {
       existingLocal = readFileSync(abs, "utf-8");
     } catch {
       /* file doesn't exist yet */
     }
+
+    // Fetch the doc content and register it as a synced engine. With a local file, we
+    // most likely just created the doc from it, so an empty one is expected.
+    const result = existingLocal ? await joinDoc(entity._id) : await joinFresh(joinDoc, entity._id, rel, null);
+    const serverText = result.docLines.join("\n");
 
     setShadow({
       docId: entity._id,

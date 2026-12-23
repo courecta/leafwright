@@ -1,7 +1,7 @@
 // The daemon's status snapshot (.leafwright-sync/status.json) and log rotation.
 
 import { resolve } from "node:path";
-import { writeFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { readFileSync, writeFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { CONFIG_DIR } from "../config.js";
 import { logger } from "../logger.js";
 import { getShadow } from "../sync_engine/shadow.js";
@@ -13,10 +13,27 @@ const LOG_MAX_BYTES = 5 * 1024 * 1024;
 const LOG_KEEP_BYTES = 100 * 1024;
 
 export interface DocStatus {
+  id: string;
   name: string;
   localPath: string;
   state: string;
   version: number;
+}
+
+/**
+ * Each doc's last known version, by id, from the previous run's status.json: a lower one
+ * at startup is an out-of-date answer (see fresh_join.ts).
+ */
+export function lastVersions(watchDir: string, projectId: string): Map<string, number> {
+  const out = new Map<string, number>();
+  try {
+    const s = JSON.parse(readFileSync(resolve(watchDir, CONFIG_DIR, "status.json"), "utf-8")) as { project?: string; docs?: Partial<DocStatus>[] };
+    if (s.project !== projectId) return out;
+    for (const d of s.docs ?? []) if (d.id && typeof d.version === "number" && d.version >= 0) out.set(d.id, d.version);
+  } catch {
+    /* first run, or unreadable */
+  }
+  return out;
 }
 
 export class StatusWriter {
@@ -34,6 +51,7 @@ export class StatusWriter {
     for (const engine of this.ctx.engines.values()) {
       const shadow = getShadow(engine.docId);
       out.push({
+        id: engine.docId,
         name: engine.name,
         localPath: engine.localPath,
         // Without a link nobody knows whether Overleaf's copy still matches.

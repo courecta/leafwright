@@ -10,6 +10,7 @@ import { Mutex } from "./mutex.js";
 import { getShadow, setShadow } from "./shadow.js";
 import { onLocalEdit, onAck, onRemoteOp, confirmedOf } from "./state_machine.js";
 import { applyOtUpdate, joinDoc } from "../connection/socket.js";
+import { joinFresh, StaleDocError, RETRY_DELAYS_MS } from "./fresh_join.js";
 import { markSelfWrite } from "../watcher/self_write.js";
 import { createHash } from "node:crypto";
 import { textToOps } from "../diff/diff_to_op.js";
@@ -34,9 +35,13 @@ export interface DocIo {
   applyOtUpdate: typeof applyOtUpdate;
   /** How long to wait for the server's echo confirming an edit. */
   confirmMs: number;
+  /** Waits between asking again when the server's answer looks out of date. */
+  staleDelaysMs: number[];
+  /** When to try again after giving up on such an answer. */
+  staleRetryMs: number;
 }
 
-const DEFAULT_IO: DocIo = { joinDoc, applyOtUpdate, confirmMs: 3_000 };
+const DEFAULT_IO: DocIo = { joinDoc, applyOtUpdate, confirmMs: 3_000, staleDelaysMs: RETRY_DELAYS_MS, staleRetryMs: 30_000 };
 
 export class DocSyncEngine {
   readonly docId: string;
@@ -242,7 +247,8 @@ export class DocSyncEngine {
   async resync(): Promise<void> {
     try {
       const prevShadow = getShadow(this.docId);
-      const result = await this.io.joinDoc(this.docId);
+      const known = prevShadow ? { version: prevShadow.version, text: confirmedOf(prevShadow) } : null;
+      const result = await joinFresh(this.io.joinDoc, this.docId, this.name, known, this.io.staleDelaysMs);
       const serverText = result.docLines.join("\n");
 
       let diskText: string;
@@ -303,6 +309,11 @@ export class DocSyncEngine {
       }
     } catch (err) {
       logger.error(`  Resync failed for ${this.name}: ${(err as Error).message}`);
+      if (err instanceof StaleDocError) {
+        setTimeout(() => {
+          if (getShadow(this.docId)) void this.reconcile(); // unless the doc was removed meanwhile
+        }, this.io.staleRetryMs).unref?.();
+      }
     }
   }
 

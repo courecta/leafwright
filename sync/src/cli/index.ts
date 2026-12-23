@@ -11,6 +11,7 @@ import { loadStored } from "../connection/cookieStore.js";
 import { ensureSocketForProject, joinDoc, leaveDoc, disconnectActive, decodePackedUtf8, type ConnectionStatus } from "../connection/socket.js";
 import { signIn } from "../connection/browserLogin.js";
 import { discoverAndSaveCsrf, listProjects, getAccountEmail, olGet, asJson } from "../connection/http.js";
+import { joinFresh } from "../sync_engine/fresh_join.js";
 import { flattenTree } from "../connection/projectTypes.js";
 import { buildComments, parseThreads, type ReviewComment } from "../review/comments.js";
 import { OverleafAuthError } from "../connection/errors.js";
@@ -385,7 +386,7 @@ async function cmdComments(localDir: string, asJsonOut: boolean, includeResolved
     const docs: Array<{ path: string; content: string; ranges: unknown }> = [];
     for (const entity of root ? flattenTree(root) : []) {
       if (entity.kind !== "doc") continue;
-      const r = await joinDoc(entity._id);
+      const r = await joinFresh(joinDoc, entity._id, entity.path, null);
       docs.push({ path: entity.path, content: r.docLines.join("\n"), ranges: r.ranges });
       await leaveDoc(entity._id).catch(() => undefined);
     }
