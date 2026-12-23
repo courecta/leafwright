@@ -76,6 +76,29 @@ def test_status_reads_the_daemon_files(project):
     assert api.sync_status(project)["running"] is False
 
 
+def test_status_says_when_the_link_is_down(project, capsys):
+    state = link(project)
+    (state / "daemon.pid").write_text(str(os.getpid()))
+
+    def snapshot(link_state, since):
+        (state / "status.json").write_text(json.dumps({
+            "connection": {"state": link_state, "since": since}, "updatedAt": time.time() * 1000,
+            "docs": [{"name": "main.tex", "state": "offline", "version": 3}]}))
+        r = api.sync_status(project)
+        main(["--project", str(project.root), "sync", "status"])
+        return r, capsys.readouterr().out
+
+    r, out = snapshot("signed_out", 1766380918000)
+    assert r["connection"] == "signed_out" and r["disconnected_since"] == "2025-12-22 05:21 UTC"
+    assert "NOT SYNCING since 2025-12-22 05:21 UTC: the Overleaf sign-in expired. Run `leafwright sync login`" in out
+    r, out = snapshot("reconnecting", 1766380918000)
+    assert "disconnected from Overleaf, reconnecting" in out
+    r, out = snapshot("connected", None)
+    assert r["connection"] == "connected" and "NOT SYNCING" not in out
+    (state / "daemon.pid").write_text("999999999")  # stopped: the last snapshot says nothing about now
+    assert api.sync_status(project)["connection"] is None
+
+
 def test_unmerged_overleaf_edits_fail_check(project):
     (project.paper_dir / "main.tex.remote").write_text("their version")
     (project.paper_dir / ".leafwright-sync").mkdir()

@@ -236,6 +236,12 @@ def _sync_text(r: dict) -> str:
         state = f"running (pid {r['pid']})" if r["running"] else "stopped (leafwright sync start)"
         head = f"Overleaf project {r['overleaf_project'] or '?'}: daemon {state}"
     lines = [head]
+    since = f" since {r['disconnected_since']}" if r["disconnected_since"] else ""
+    if r["connection"] == "signed_out":
+        lines.append(f"NOT SYNCING{since}: the Overleaf sign-in expired. Run `leafwright sync login`; "
+                     "syncing then resumes by itself")
+    elif r["connection"] == "reconnecting":
+        lines.append(f"NOT SYNCING{since}: disconnected from Overleaf, reconnecting")
     if not r["installed"]:
         lines.append("the sync daemon is not installed: cd sync && npm ci && npm run build && npm link")
     for f in r["files"]:

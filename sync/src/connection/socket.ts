@@ -18,7 +18,8 @@ import WebSocket from "ws";
 import { isInsecure } from "../config.js";
 import { OverleafApiError, OverleafAuthError } from "./errors.js";
 import { logger } from "../logger.js";
-import type { StoredCookie } from "./cookieStore.js";
+import { loadStored, type StoredCookie } from "./cookieStore.js";
+import { EXPIRED_MESSAGE, isSignedOut } from "./session.js";
 import type { ProjectEntity } from "./projectTypes.js";
 
 export interface OtUpdate {
@@ -87,6 +88,15 @@ const USER_AGENT = "leafwright-sync/0.1 (+https://github.com/courecta/leafwright
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const SETTLE_AFTER_RECONNECT_MS = 500;
+const SIGN_IN_POLL_MS = 5_000;
+const SIGN_IN_RECHECK_MS = 10 * 60_000;
+
+/** The link to Overleaf. "signed_out": the session expired and the user has to sign in. */
+export interface ConnectionStatus {
+  state: "connected" | "reconnecting" | "signed_out";
+  /** When the link dropped (ms since the epoch); null while connected. */
+  since: number | null;
+}
 
 export class OverleafSocket {
   private ws: WebSocket | null = null;
@@ -100,6 +110,8 @@ export class OverleafSocket {
   private connectedWaiters: Array<() => void> = [];
   private gen = 0;
   private reconnecting = false;
+  private droppedAt: number | null = null;
+  private signedOut = false;
 
   onReconnect: (() => Promise<void> | void) | null = null;
 
@@ -119,6 +131,11 @@ export class OverleafSocket {
 
   get isConnected(): boolean {
     return this.connectedFlag && !this.closing;
+  }
+
+  get connection(): ConnectionStatus {
+    if (this.droppedAt === null) return { state: "connected", since: null };
+    return { state: this.signedOut ? "signed_out" : "reconnecting", since: this.droppedAt };
   }
 
   async connect(timeoutMs = 15_000): Promise<void> {
@@ -245,6 +262,7 @@ export class OverleafSocket {
   private handleDrop(): void {
     if (this.closing) return;
     this.connectedFlag = false;
+    this.droppedAt ??= Date.now();
     this.failPending(new Error("socket closed; reconnecting"));
     if (this.reconnecting) {
       // a drop during the reconnect settle window — the loop will re-run
@@ -279,6 +297,7 @@ export class OverleafSocket {
             }
           }
           if (this.isConnected) {
+            this.droppedAt = null;
             logger.info("reconnected");
             return;
           }
@@ -292,10 +311,43 @@ export class OverleafSocket {
             logger.error("still disconnected after 10 attempts; retrying every 30s");
             this.failPending(new Error("still reconnecting"));
           }
+          if (await isSignedOut(this.baseUrl, this.identity.cookie)) {
+            await this.waitForSignIn();
+            attempt = 0;
+            delay = RECONNECT_BASE_MS;
+          }
         }
       }
     } finally {
       this.reconnecting = false;
+    }
+  }
+
+  /**
+   * The session expired: retrying can't help until the user signs in again. Watch the
+   * stored session and return once `login` has replaced it. Overleaf is also asked again
+   * now and then, in case its answer was a passing fault.
+   */
+  private async waitForSignIn(): Promise<void> {
+    this.signedOut = true;
+    logger.error(`${EXPIRED_MESSAGE} Syncing is paused until then.`);
+    try {
+      let recheckAt = Date.now() + SIGN_IN_RECHECK_MS;
+      while (!this.closing) {
+        const stored = await loadStored(this.baseUrl);
+        if (stored?.cookie && stored.cookie !== this.identity.cookie) {
+          Object.assign(this.identity, stored); // shared with the daemon's HTTP requests
+          logger.info("Signed in again: reconnecting.");
+          return;
+        }
+        if (Date.now() >= recheckAt) {
+          if (!(await isSignedOut(this.baseUrl, this.identity.cookie))) return;
+          recheckAt = Date.now() + SIGN_IN_RECHECK_MS;
+        }
+        await sleep(SIGN_IN_POLL_MS);
+      }
+    } finally {
+      this.signedOut = false;
     }
   }
 
@@ -548,7 +600,13 @@ export async function ensureSocketForProject(
     active = null;
   }
   const s = new OverleafSocket(baseUrl, projectId, identity);
-  await s.connect();
+  try {
+    await s.connect();
+  } catch (err) {
+    s.disconnect(); // or its reconnect loop would keep running
+    if (await isSignedOut(baseUrl, identity.cookie)) throw new OverleafAuthError(EXPIRED_MESSAGE);
+    throw err;
+  }
   active = s;
   return active;
 }

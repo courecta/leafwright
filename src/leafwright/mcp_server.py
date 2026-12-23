@@ -212,7 +212,9 @@ def create_server(root: str | Path | None = None):
 
     @tool(read_only)
     def sync_status() -> dict:
-        """Is paper/ synced with Overleaf: daemon running or not, per-file sync state,
+        """Is paper/ synced with Overleaf: daemon running or not, connection (anything but
+        "connected" means edits aren't crossing: tell the user, and for "signed_out" ask
+        them to run `leafwright sync login` in a terminal), per-file sync state,
         conflicts (Overleaf's version saved as <file>.remote: merge it, then delete it)."""
         return api.sync_status(project())
 

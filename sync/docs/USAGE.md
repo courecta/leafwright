@@ -181,7 +181,7 @@ Notes:
 - Global (shared across projects): `~/.config/leafwright-sync/cookie.json` (or `$XDG_CONFIG_HOME/leafwright-sync/`), mode `0600`.
 - Per-project runtime state lives **inside** the watch directory: `.leafwright-sync/daemon.pid`, `.leafwright-sync/daemon.log`, `.leafwright-sync/status.json`.
 
-If your session expires, `doctor` reports an auth failure; re-run `init` to refresh the cookie. The daemon also auto-detects 401/403 responses and attempts re-login via the browser path when possible.
+If your session expires, the daemon pauses, and `status` says since when and shows files as `offline`. Run `leafwright-sync login`: the daemon notices the new session within seconds, reconnects and reconciles every file.
 
 ## 6. Concurrency & correctness
 

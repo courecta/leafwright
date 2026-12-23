@@ -106,7 +106,7 @@ def status(project: Project, log_lines: int = 10) -> dict:
     """Is paper/ linked to Overleaf, is the daemon running, how is each file doing."""
     state = state_dir(project)
     out: dict = {"configured": (state / "config.json").exists(), "overleaf_project": overleaf_id(project),
-                 "running": False, "pid": None, "files": [], "snapshot_age_s": None,
+                 "running": False, "pid": None, "connection": None, "disconnected_since": None, "files": [], "snapshot_age_s": None,
                  "conflicts": [project.rel(p) for p in conflicts(project)],
                  "installed": daemon_command() is not None, "log": []}
     if out["configured"]:
@@ -124,6 +124,11 @@ def status(project: Project, log_lines: int = 10) -> dict:
         snap = json.loads((state / "status.json").read_text())
         out["files"] = [{"file": d.get("name"), "state": d.get("state"), "version": d.get("version")}
                         for d in snap.get("docs", [])]
+        link = snap.get("connection")
+        if out["running"] and isinstance(link, dict):  # connected | reconnecting | signed_out
+            out["connection"] = link.get("state")
+            if link.get("since"):
+                out["disconnected_since"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(link["since"] / 1000))
         if snap.get("updatedAt"):
             out["snapshot_age_s"] = round(time.time() - snap["updatedAt"] / 1000)
     except (OSError, json.JSONDecodeError, AttributeError):

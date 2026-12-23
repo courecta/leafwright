@@ -185,7 +185,8 @@ The project id is the last part of the project's Overleaf URL. Signing in opens 
 browser window; on a machine without one (a headless server), it asks instead for your
 `overleaf_session2` cookie at a hidden prompt: sign in to Overleaf in a browser anywhere
 and copy that cookie's value from the developer tools (Application > Cookies). When the
-session expires, `leafwright sync login` signs in again. `agent.bib` (every paper in
+session expires, `leafwright sync status` says so and files show as `offline`;
+`leafwright sync login` signs in again and a running daemon resumes by itself. `agent.bib` (every paper in
 `refs/`) stays local: setup lists it in `paper/.overleafignore`. The paper's own `.bib`
 is the authors'; ask the agent to merge what the paper cites from `agent.bib` into it.
 `results.tex` reaches Overleaf like any edit.

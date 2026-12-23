@@ -5,6 +5,7 @@ import { writeFileSync, statSync, openSync, readSync, closeSync } from "node:fs"
 import { CONFIG_DIR } from "../config.js";
 import { logger } from "../logger.js";
 import { getShadow } from "../sync_engine/shadow.js";
+import type { ConnectionStatus } from "../connection/socket.js";
 import type { SyncContext } from "./context.js";
 
 const STATUS_HEARTBEAT_MS = 60_000;
@@ -22,16 +23,21 @@ export class StatusWriter {
   private lastStatus = "";
   private lastStatusAt = 0;
 
-  constructor(private readonly ctx: SyncContext) {}
+  constructor(
+    private readonly ctx: SyncContext,
+    private readonly connection: () => ConnectionStatus = () => ({ state: "connected", since: null }),
+  ) {}
 
   docStatuses(): DocStatus[] {
     const out: DocStatus[] = [];
+    const online = this.connection().state === "connected";
     for (const engine of this.ctx.engines.values()) {
       const shadow = getShadow(engine.docId);
       out.push({
         name: engine.name,
         localPath: engine.localPath,
-        state: shadow?.state ?? "unknown",
+        // Without a link nobody knows whether Overleaf's copy still matches.
+        state: online ? shadow?.state ?? "unknown" : "offline",
         version: shadow?.version ?? -1,
       });
     }
@@ -39,15 +45,16 @@ export class StatusWriter {
   }
 
   /**
-   * Write status.json when the per-file states changed, and at least once a minute
+   * Write status.json when the link or the per-file states changed, and at least once a minute
    * so readers can tell the daemon is alive (its age is shown).
    */
   write(): void {
     const docs = this.docStatuses();
-    const key = JSON.stringify(docs);
+    const connection = this.connection();
+    const key = JSON.stringify([connection, docs]);
     const now = Date.now();
     if (key === this.lastStatus && now - this.lastStatusAt < STATUS_HEARTBEAT_MS) return;
-    const status = { pid: process.pid, project: this.ctx.config.project_id, docs, updatedAt: now };
+    const status = { pid: process.pid, project: this.ctx.config.project_id, connection, docs, updatedAt: now };
     try {
       writeFileSync(resolve(this.ctx.config.watch_dir, CONFIG_DIR, "status.json"), JSON.stringify(status, null, 2));
       this.lastStatus = key;

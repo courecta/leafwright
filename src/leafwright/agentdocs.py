@@ -83,6 +83,9 @@ tools when you have them; otherwise the same commands exist on the command line.
    LaTeX compiler is available, `build` the paper and look at the PDF.
 7. **Co-authors review in Overleaf.** When `paper/` syncs with Overleaf (`sync_status`),
    your saved edits reach the shared project within seconds and theirs reach your files.
+   If its `connection` is "reconnecting" or "signed_out", edits aren't crossing: tell the
+   user. After "signed_out" they run `leafwright sync login` themselves, in a terminal;
+   never ask for the cookie in chat.
    To address review, `review_comments` lists each open comment with its file, line,
    the commented text and the thread. Fix each one in the files under the rules above
    (a comment that questions a number means reading the page again), then say in your

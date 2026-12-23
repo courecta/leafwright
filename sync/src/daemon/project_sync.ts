@@ -49,7 +49,7 @@ export class ProjectSync {
     this.ctx = new SyncContext(config);
     this.remote = new RemoteTree(this.ctx);
     this.local = new LocalChanges(this.ctx);
-    this.status = new StatusWriter(this.ctx);
+    this.status = new StatusWriter(this.ctx, () => this.socket?.connection ?? { state: "connected", since: null });
   }
 
   async start(): Promise<void> {

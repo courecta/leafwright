@@ -8,7 +8,7 @@ import { getServerUrl, loadProjectConfig, stateDir, CONFIG_DIR, CONFIG_FILE } fr
 import { logger } from "../logger.js";
 import { startDaemon, daemonize, stop as stopDaemon, status as daemonStatus, tailLog, type DaemonConfig } from "../daemon/index.js";
 import { loadStored } from "../connection/cookieStore.js";
-import { ensureSocketForProject, joinDoc, leaveDoc, disconnectActive, decodePackedUtf8 } from "../connection/socket.js";
+import { ensureSocketForProject, joinDoc, leaveDoc, disconnectActive, decodePackedUtf8, type ConnectionStatus } from "../connection/socket.js";
 import { signIn } from "../connection/browserLogin.js";
 import { discoverAndSaveCsrf, listProjects, getAccountEmail, olGet, asJson } from "../connection/http.js";
 import { flattenTree } from "../connection/projectTypes.js";
@@ -79,7 +79,7 @@ async function cmdLogin(): Promise<void> {
   console.log(`leafwright-sync login: ${server}`);
   const identity = await freshSession(server);
   const email = await getAccountEmail(server, identity).catch(() => "");
-  console.log(`  Signed in${email ? ` as ${email}` : ""}. Restart running syncs to use it.`);
+  console.log(`  Signed in${email ? ` as ${email}` : ""}. Paused syncs resume within seconds.`);
 }
 
 async function cmdInit(localDir: string, explicitProjectId?: string): Promise<void> {
@@ -302,7 +302,14 @@ async function cmdStatus(localDir: string): Promise<void> {
     const status = JSON.parse(readFileSync(join(dir, CONFIG_DIR, "status.json"), "utf-8")) as {
       docs: Array<{ name: string; state: string; version: number; localPath?: string }>;
       updatedAt: number;
+      connection?: ConnectionStatus;
     };
+    if (st.running && status.connection && status.connection.state !== "connected") {
+      const since = new Date(status.connection.since ?? status.updatedAt).toISOString();
+      console.log(status.connection.state === "signed_out"
+        ? `  NOT SYNCING since ${since}: the Overleaf sign-in expired. Run 'leafwright-sync login'.`
+        : `  NOT SYNCING since ${since}: disconnected from Overleaf, reconnecting.`);
+    }
     console.log("");
     console.log("  Documents:");
     for (const d of status.docs) {
